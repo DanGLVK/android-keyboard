@@ -56,6 +56,13 @@ directionally worse). The app therefore uses beam 3 only when **all requested
 languages are English**, and keeps beam 5 for everything else, including the
 language fallback.
 
+**Optional fast decoding (applied, off by default):** Voice Input settings now
+has a **Fast decoding** toggle that forces beam 3 for **every** language,
+including multilingual and the fallback model. It is off by default because the
+multilingual cost is small but real (+0.37 pp on FLEURS); enabling it gives
+non-English users the same 16–22% CPU reduction at that cost. The setting is
+translated for Brazilian Portuguese (`translations/core/values-pt-rBR`).
+
 ## 3. Q5_K model files (selected, shipped separately)
 
 Q5_K is the chosen compact model: **167 MiB per model, ~85 MB lower peak RSS**
@@ -134,9 +141,10 @@ risk of breaking native registration.
 
 ## 7. Bottom line
 
-- **Applied:** idle unload/memory work; English beam 3; `.unstable` package build.
+- **Applied:** idle unload/memory work; English beam 3 with an opt-in
+  **Fast decoding** toggle for beam 3 in all languages; `.unstable` package build.
 - **Selected for memory:** Q5_K files in `dist/voice-input-q5/`.
-- **Kept conservative:** multilingual beam 5, Q8_0 remains the accuracy baseline,
-  no silence trimming, no thread changes.
+- **Kept conservative:** multilingual beam 5 by default, Q8_0 remains the accuracy
+  baseline, no silence trimming, no thread changes.
 - **Tradeoff:** Q5_K roughly halves the memory penalty of voice input compared
   with Q8_0, at a small accuracy cost and a small CPU-time cost on x86.
