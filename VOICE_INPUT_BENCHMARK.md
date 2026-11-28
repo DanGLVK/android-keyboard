@@ -15,6 +15,9 @@ results and the decision behind the app change.
   with beam 3, so the app uses beam 3 **only when all requested languages are
   English** and keeps beam 5 for other languages (see `decodingModeFor` in
   `MultiModelRunner.kt`).
+* The selected compact variant is **Q5_K**: 167 MiB per model, ~85 MB lower
+  peak RSS, English +0.09 pp, FLEURS 10.81% vs 11.00% (no measurable loss).
+  Ready-to-import files are in `dist/voice-input-q5/`.
 * **q4_k + beam3 + the context trim** cut peak RSS by ~120 MB and runtime by
   ~35% on English, but was +1.94 pp on FLEURS multilingual (significant).
   Use it only for English-only deployments, if at all. **q6_k + beam3 +
@@ -119,6 +122,20 @@ The multilingual deltas are noisy at 8 clips/language, but beam3 and q4_k are
 directionally worse in aggregate; q6_k is close enough to be an optional
 memory trade. q4_k's +1.94 pp has a bootstrap CI that excludes zero, so it is
 not recommended as a multilingual default.
+
+## Selected compact model (Q5_K)
+
+`dist/voice-input-q5/` contains ready-to-import English and multilingual Q5_K
+models, `SHA256SUMS`, and `models.json`:
+
+| file | size | English WER | FLEURS WER | peak RSS |
+|---|---:|---:|---:|---:|
+| English Q5_K | 167 MiB | 3.47% vs 3.38% (+0.09 pp) | — | 294 MB vs 379 |
+| Multilingual Q5_K | 167 MiB | — | 10.81% vs 11.00% (−0.18 pp) | 296 MB vs 381 |
+
+Q5_K is a memory choice: on the x86 host it was 5–11% slower than Q8_0. The
+import instructions (including the per-language import needed for the
+multilingual file) are in `dist/voice-input-q5/README.md`.
 
 ## Rejected experiments
 

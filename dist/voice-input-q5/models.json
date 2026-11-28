@@ -1,0 +1,24 @@
+[
+  {
+    "name": "FUTO voice input English Q5_K",
+    "file": "voice-input-english-244-q5_k.bin",
+    "language": "en",
+    "quantization": "q5_k",
+    "bytes": 175222905,
+    "sha256": "b6a31ae6759a929095134e8b3a09399424efd1f952c678be7b4bc7be33aa887d",
+    "source": "https://keyboard.futo.org/voice-input-english-244.bin",
+    "source_format": "Q8_0",
+    "requantized_by": "tools/voice-input-harness/requantize"
+  },
+  {
+    "name": "FUTO voice input multilingual Q5_K",
+    "file": "voice-input-multilingual-244-q5_k.bin",
+    "language": "multilingual",
+    "quantization": "q5_k",
+    "bytes": 175209680,
+    "sha256": "9ea014da5998813d2d13713bb63c691846bbb969269b588823b4aaacd87693b2",
+    "source": "https://keyboard.futo.org/voice-input-multilingual-244.bin",
+    "source_format": "Q8_0",
+    "requantized_by": "tools/voice-input-harness/requantize"
+  }
+]

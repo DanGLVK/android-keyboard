@@ -1,0 +1,142 @@
+# Improvements and compromises
+
+This document is a short, review-friendly summary of the changes made to this
+fork, the measurements behind them, and the tradeoffs that were deliberately
+accepted or rejected. Detailed benchmark tables and commands are in
+`VOICE_INPUT_BENCHMARK.md`; tooling is in `tools/voice-input-harness/`.
+
+## Goal
+
+Reduce memory and voice-input latency without removing features and without a
+meaningful accuracy loss. Everything below is measured; where the measurement
+is uncertain, that is stated explicitly.
+
+## 1. Idle memory reduction (applied)
+
+Commit: `3f00f6c34` — *Cut idle memory: unload models and shrink the transformer LM*
+
+| Area | Change | Result |
+|---|---|---|
+| Transformer LM | KV window 2048 → 512, batch 512 → 64 | KV cache ~32 → ~8 MB; compute graph ~50 → ~5 MB |
+| Transformer LM | Removed full f32 token-embedding copy; rows dequantized on demand | ~29 MB saved |
+| Transformer LM | Lazy load; unload 10 s after input/hide, immediately on trim | LM not resident while idle |
+| Swipe | Release decoder + context LM 15 s after hide/on trim | ~23 MB released when unused |
+| Emoji | Drop caches on trim / 75 s idle, reload lazily | ~13 MB released when unused |
+| Clipboard | Thumbnail cache bounded by bytes (8 MB), cleared with action caches | Bounded growth |
+| Lifecycle | `onWindowHidden`, `onWindowShown`, `onTrimMemory` plumbing; fixed `cleanUpPersistentStates()` | Correct idle cleanup |
+
+Measured on a debug Waydroid x86_64 build (deltas matter; absolute PSS is
+inflated by debug/Skia):
+
+- Idle native heap: **~135 MB → ~45 MB**
+- Idle total PSS: **~216 MB → ~153 MB**
+- Trim while visible: **211 → 163 MB PSS**
+
+**Compromise:** the LM reloads on the next prediction/typing after an unload.
+That costs a short load time but keeps idle memory low. `android:largeHeap`
+was kept because voice input / Whisper can still need it.
+
+## 2. English voice-input speed (applied)
+
+Commit: `ae024abad` — *Add voice-input harness and use beam 3 for English*
+
+The app used Whisper beam search width 5 for every language. On English,
+beam 3 produced the same WER and used less CPU:
+
+| Corpus | Beam 5 | Beam 3 | Runtime |
+|---|---:|---:|---|
+| LibriSpeech, 97 real utterances | 3.77% WER | **3.77%** | 0.41 → 0.32 RTF |
+| TTS English, 125 clips | 2.73% WER | **2.73%** | 0.37 → 0.32 RTF |
+
+That is **16–22% less CPU time with no measured accuracy loss**.
+
+**Compromise / decision:** beam 3 was **not** made global. On 72 FLEURS
+multilingual utterances it was 11.37% vs 11.00% WER (+0.37 pp, within noise but
+directionally worse). The app therefore uses beam 3 only when **all requested
+languages are English**, and keeps beam 5 for everything else, including the
+language fallback.
+
+## 3. Q5_K model files (selected, shipped separately)
+
+Q5_K is the chosen compact model: **167 MiB per model, ~85 MB lower peak RSS**
+than the 253 MiB Q8_0 originals.
+
+| Corpus | Q8_0 | Q5_K | Delta |
+|---|---:|---:|---:|
+| English (LibriSpeech + TTS) | 3.38% WER | 3.47% WER | +0.09 pp |
+| Multilingual (FLEURS, 9 languages) | 11.00% WER | 10.81% WER | −0.18 pp (noise) |
+| Peak RSS, English | 379 MB | 294 MB | −85 MB |
+| Peak RSS, multilingual | 381 MB | 296 MB | −85 MB |
+
+Files and checksums are in **`dist/voice-input-q5/`**:
+
+- `voice-input-english-244-q5_k.bin`
+- `voice-input-multilingual-244-q5_k.bin`
+- `SHA256SUMS`, `models.json`, `README.md` (import instructions)
+
+The `.bin` files are 167 MiB each, so they are kept locally and ignored by git;
+the checksums and metadata are tracked. Copy the folder (or the two files and
+`SHA256SUMS`) when handing this to another user.
+
+**Compromise:** Q5_K is a **memory** optimization. On the x86 test host it was
+about **5–11% slower** than Q8_0 because 5-bit unpacking costs more CPU work
+than the memory-bandwidth saving. ARM/NEON phones may rank differently.
+The files are re-quantized from the official Q8_0 checkpoints, not official
+FUTO release artifacts.
+
+**Import note:** the app stores a voice-input model per language. Import the
+English file for English; import the multilingual file once for each language
+you use.
+
+## 4. Alternatives measured but not selected
+
+| Option | Benefit | Why not the default |
+|---|---|---|
+| Short audio context (`112/8`) | 5–15% faster | English +0.00–0.13 pp; small risk, kept as a harness knob |
+| Q6_K | −55 MB, no measurable ML loss | Slower; Q5_K saves 30 MB more at a similarly small (noise-level) accuracy delta |
+| Q5_1 | −71 MB | Larger and slower than Q5_K with no accuracy advantage |
+| Q4_K | −113 MB, faster English | Multilingual **+1.39 pp pure quantization** (CI excludes zero); English-only at best |
+| Greedy decoding | ~22% faster | Multilingual +1.85 pp, English read speech +0.33 pp |
+| Language auto-detect | 98.6% correct on FLEURS | App already forces the keyboard locale; informational only |
+| Silence trimming | small speed gain | TTS WER 2.73% → 4.9–5.2%; cuts quiet phonemes |
+| Thread count tuning | none measurable | 1/2/4/8 threads within run-to-run noise |
+| `speed_up` phase vocoder | would be ~2x | Broken in this whisper.cpp snapshot (empty output) |
+
+## 5. Package name / build (applied as a build choice)
+
+The repo already has an `unstable` product flavor whose application ID is
+exactly **`org.futo.inputmethod.latin.unstable`**. No source change was needed;
+the `unstable` flavor was built:
+
+- Debug x86_64: `build/intermediates/apk/unstable/debug/latinime-unstable-debug.apk`
+- Release arm64: `build/intermediates/apk/unstable/release/latinime-unstable-release.apk`
+
+This installs side-by-side with the official `org.futo.inputmethod.latin`.
+
+**Decision:** use the existing flavor rather than renaming the base
+package/namespace. Renaming source packages would also require rewriting JNI
+class paths, resource references, manifest entries, and much more, with a high
+risk of breaking native registration.
+
+## 6. How trustworthy are these numbers?
+
+- English: 97 LibriSpeech utterances (1,537 words) + 125 TTS clips (916 words).
+- Multilingual: 72 FLEURS dev utterances (1,082 words, 9 languages).
+- WER is corpus-level; one word error in the multilingual set is ~0.09 pp.
+- 95% intervals come from a paired bootstrap over clips. Only differences of
+  roughly 1 pp or more are clearly measurable with this corpus.
+- FLEURS is read speech with the language forced; it is not keyboard dictation
+  and does not cover names, punctuation, or code-switching.
+- Quantized models were produced from the shipped Q8_0 weights, so they are a
+  slightly conservative approximation of a proper F16 → Q5 conversion.
+- Absolute RTF is from a 4-core x86 host; relative beam/context differences
+  carry over, but phone/ARM timings should be re-measured if latency is critical.
+
+## 7. Bottom line
+
+- **Applied:** idle unload/memory work; English beam 3; `.unstable` package build.
+- **Selected for memory:** Q5_K files in `dist/voice-input-q5/`.
+- **Kept conservative:** multilingual beam 5, Q8_0 remains the accuracy baseline,
+  no silence trimming, no thread changes.
+- **Tradeoff:** Q5_K roughly halves the memory penalty of voice input compared
+  with Q8_0, at a small accuracy cost and a small CPU-time cost on x86.
