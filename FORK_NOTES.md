@@ -56,15 +56,23 @@ merging or rebasing.
 - Added `tools/voice-input-harness/` (host harness, TTS/LibriSpeech/FLEURS
   corpus generators, WER/CER runner, quantizer). See
   `VOICE_INPUT_BENCHMARK.md` for results.
-- Decoding uses `DecodingMode.BeamSearch3` when all requested languages are
-  English, and `BeamSearch5` otherwise. On 97 LibriSpeech + 125 TTS utterances
+- Decoding has three modes in Voice Input settings: **Balanced** (beam 3 for
+  English, beam 5 otherwise), **Fast** (beam 3 everywhere) and **Fastest**
+  (greedy + trimmed audio context). On 97 LibriSpeech + 125 TTS utterances
   beam 3 produced identical English WER and used 16-22% less CPU time; on 72
-  FLEURS multilingual utterances it was 0.37 pp worse, hence the language check.
-- No other inference parameter was changed. Ready-to-import Q5_K model files
-  (English + multilingual, ~85 MB lower peak RSS) are in
-  `dist/voice-input-q5/`; the harness can also test a shorter `audio_ctx`
-  floor/padding and Q4_K/Q5_1/Q6_K variants. These are optional, not defaults,
-  because their accuracy delta depends on the corpus and device kernels.
+  FLEURS multilingual utterances it was 0.37 pp worse, hence the Balanced
+  language check. Fastest trades roughly 2 pp multilingual WER for ~24% lower
+  RTF on a Snapdragon 730.
+- arm64 builds use the ARMv8.2 dot-product kernels (`-march=armv8.2-a+dotprod`,
+  ~15-20% faster on a Snapdragon 730), `-O3`, thin LTO and `-mtune=cortex-a76`.
+  This requires ARMv8.2 for voice input; ARMv8.0 devices are no longer supported
+  by the arm64 APK.
+- Imported voice models are content-addressed (`voiceinput_<sha256>.bin`), so
+  importing the same multilingual file for several languages stores it once.
+  Ready-to-import Q5_K model files (English + multilingual, ~85 MB lower peak
+  RSS) are in `dist/voice-input-q5/`; the harness can also test Q4_K/Q5_1/Q6_K
+  variants. These are optional, not defaults, because their accuracy delta
+  depends on the corpus and device kernels.
 
 ## Measured impact
 
