@@ -56,21 +56,39 @@ directionally worse). The app therefore uses beam 3 only when **all requested
 languages are English**, and keeps beam 5 for everything else, including the
 language fallback.
 
-**Optional fast decoding (applied, off by default):** Voice Input settings now
-has a **Fast decoding** toggle that forces beam 3 for **every** language,
-including multilingual and the fallback model. It is off by default because the
-multilingual cost is small but real (+0.37 pp on FLEURS); enabling it gives
-non-English users the same 16–22% CPU reduction at that cost. The setting is
-translated for Brazilian Portuguese (`translations/core/values-pt-rBR`).
+**Decoding speed setting (applied):** Voice Input settings now has a
+**Decoding speed** dropdown with three modes:
+
+| mode | behavior |
+|---|---|
+| **Balanced** | current default: beam 3 for English, beam 5 otherwise |
+| **Fast** | beam 3 for every language (the old “Fast decoding” toggle) |
+| **Fastest** | greedy decoding **and** the trimmed audio context (floor 112, padding 8) |
+
+Fastest is the largest opt-in speed win and the largest accuracy cost,
+especially for short or isolated words. Measured on 5 multilingual FLEURS
+clips (47.3 s, Q5_K, 8 threads) on the Snapdragon 730:
+
+| mode | RTF | WER | peak MB |
+|---|---:|---:|---:|
+| Balanced | 0.869 | 4.40% | 295 |
+| Fast | 0.808 (−7%) | 5.49% | 293 |
+| Fastest | **0.661 (−24%)** | 7.69% | 286 |
+
+The 5-clip WER is noisy; the full 72-clip FLEURS run measured +0.37 pp for
+beam 3 and +1.85 pp for greedy, so treat the accuracy column as indicative.
+The setting is translated for Brazilian Portuguese
+(`translations/core/values-pt-rBR`).
 
 **ARM build tuning (applied):** arm64 builds now compile with
 `-march=armv8.2-a+dotprod`, which activates the existing `SDOT`/`UDOT`
 branches in `ggml-quants.c`. Phones from ~2018 onward (Cortex-A75/A55 and
 newer) support it; the arm64 APK therefore requires ARMv8.2 for voice input
 and will fault on ARMv8.0-only devices such as Cortex-A53/A72/A73. Release
-builds also now use `-O3`: AGP builds release as `RelWithDebInfo`, so the old
-`CMAKE_C_FLAGS_RELEASE` line was ignored and the APK was actually compiled at
-`-O2`.
+builds also now use `-O3`, thin LTO (`-flto=thin`) and `-mtune=cortex-a76`.
+AGP builds release as `RelWithDebInfo`, so the old `CMAKE_C_FLAGS_RELEASE`
+line was ignored and the APK was actually compiled at `-O2` before this
+change.
 
 Measured on a Snapdragon 730 (2× Cortex-A76 + 6× Cortex-A55) with 8
 LibriSpeech clips (42.6 s total, English, Q5_K, beam 3), using
@@ -122,15 +140,22 @@ FUTO release artifacts.
 English file for English; import the multilingual file once for each language
 you use.
 
+**Model storage dedupe (applied):** imported voice models are stored as
+`voiceinput_<sha256>.bin`. Importing the same multilingual file for several
+languages now reuses one file instead of keeping a 167 MiB copy per language,
+and deleting a language removes the file only when no other language still
+references it. Existing duplicates are reclaimed by re-importing the file once
+per language (or deleting and re-importing the language's model).
+
 ## 4. Alternatives measured but not selected
 
 | Option | Benefit | Why not the default |
 |---|---|---|
-| Short audio context (`112/8`) | 5–15% faster | English +0.00–0.13 pp; small risk, kept as a harness knob |
+| Short audio context (`112/8`) | 5–15% faster | Used only by the opt-in Fastest mode; English +0.00–0.13 pp, multilingual 0.00 pp |
 | Q6_K | −55 MB, no measurable ML loss | Slower; Q5_K saves 30 MB more at a similarly small (noise-level) accuracy delta |
 | Q5_1 | −71 MB | Larger and slower than Q5_K with no accuracy advantage |
-| Q4_K | −113 MB, faster English | Multilingual **+1.39 pp pure quantization** (CI excludes zero); English-only at best |
-| Greedy decoding | ~22% faster | Multilingual +1.85 pp, English read speech +0.33 pp |
+| Q4_K | −113 MB, faster on x86 | Multilingual **+1.39 pp pure quantization**; English TTS 3.38% vs 2.73% at beam 3, so not a safe default |
+| Greedy decoding | ~22% faster | Used only by the opt-in Fastest mode; multilingual +1.85 pp, English read speech +0.33 pp |
 | Language auto-detect | 98.6% correct on FLEURS | App already forces the keyboard locale; informational only |
 | Silence trimming | small speed gain | TTS WER 2.73% → 4.9–5.2%; cuts quiet phonemes |
 | Thread count tuning | none measurable | 1/2/4/8 threads within run-to-run noise |
@@ -179,11 +204,13 @@ risk of breaking native registration.
 
 ## 8. Bottom line
 
-- **Applied:** idle unload/memory work; English beam 3 with an opt-in
-  **Fast decoding** toggle for beam 3 in all languages; arm64 dotprod kernels
-  (15–20% faster on a Snapdragon 730); `.unstable` package build.
+- **Applied:** idle unload/memory work; Balanced/Fast/Fastest decoding speed
+  setting; content-addressed model storage (one 167 MiB file per distinct
+  model, not per language); arm64 dotprod kernels (15–20% faster on a
+  Snapdragon 730), `-O3`, thin LTO and `-mtune=cortex-a76`; `.unstable`
+  package build.
 - **Selected for memory:** Q5_K files in `dist/voice-input-q5/`.
-- **Kept conservative:** multilingual beam 5 by default, Q8_0 remains the accuracy
-  baseline, no silence trimming, no thread changes.
+- **Kept conservative:** multilingual beam 5 in Balanced mode, Q8_0 remains the
+  accuracy baseline, no silence trimming, no thread changes.
 - **Tradeoff:** Q5_K roughly halves the memory penalty of voice input compared
   with Q8_0, at a small accuracy cost and a small CPU-time cost on x86.

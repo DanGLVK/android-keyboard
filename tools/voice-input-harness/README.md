@@ -179,7 +179,15 @@ Both variants get their own device directory and results directory under
 `build/voice-input-harness-android-results/`; each run is stored in a
 timestamped subdirectory (override with `--tag`). The script only creates the
 device directory, pushes files, runs the harness, and pulls output; it does
-not inspect device properties.
+not inspect device properties. WER is computed from the manifest references
+when present. Extra harness options can be passed through directly:
+
+```sh
+# Fastest mode: greedy + trimmed audio context
+python3 tools/voice-input-harness/run_adb_threads.py \
+  --beams 0 --min-audio-ctx 112 --audio-ctx-pad 8 \
+  --clips 5 --repeat 1 --threads 8
+```
 
 ## Re-quantisation
 

@@ -35,6 +35,8 @@ from pathlib import Path
 from typing import NoReturn
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from run_bench import levenshtein, normalise  # noqa: E402
 
 
 def die(msg: str) -> NoReturn:
@@ -82,8 +84,12 @@ def build_harness(ndk: Path, variant: str, dotprod: bool) -> Path:
         "-DCMAKE_BUILD_TYPE=Release",
     ]
     if dotprod:
-        flags = "-march=armv8.2-a+dotprod"
-        configure += [f"-DCMAKE_C_FLAGS={flags}", f"-DCMAKE_CXX_FLAGS={flags}"]
+        flags = "-march=armv8.2-a+dotprod -mtune=cortex-a76 -flto=thin"
+        configure += [
+            f"-DCMAKE_C_FLAGS={flags}",
+            f"-DCMAKE_CXX_FLAGS={flags}",
+            "-DCMAKE_EXE_LINKER_FLAGS=-flto=thin",
+        ]
     print(f"[build] {variant}")
     subprocess.run(configure, check=True)
     subprocess.run(
@@ -140,15 +146,23 @@ def run_config(
     language: str,
     repeat: int,
     warmup: int,
+    extra_args: list[str],
     local_dir: Path,
 ) -> Path:
     remote_name = f"results-b{beam}-t{threads}.jsonl"
-    command = (
-        f"cd {shlex.quote(device_dir)} && "
-        f"./voice-input-harness --model model.bin --manifest manifest.tsv "
-        f"--language {shlex.quote(language)} --beam {beam} --threads {threads} "
-        f"--repeat {repeat} --warmup {warmup} --output {remote_name}"
-    )
+    harness_args = [
+        "./voice-input-harness",
+        "--model", "model.bin",
+        "--manifest", "manifest.tsv",
+        "--language", language,
+        "--beam", str(beam),
+        "--threads", str(threads),
+        "--repeat", str(repeat),
+        "--warmup", str(warmup),
+        "--output", remote_name,
+        *extra_args,
+    ]
+    command = f"cd {shlex.quote(device_dir)} && " + shlex.join(harness_args)
     proc = adb_run(serial, ["shell", command], check=False)
     if proc.returncode != 0:
         die(
@@ -166,11 +180,22 @@ def summarize(path: Path) -> dict[str, float]:
         die(f"empty result file: {path}")
     total_ms = sum(float(r["median_ms"]) for r in records)
     total_audio_s = sum(float(r["duration_s"]) for r in records)
+
+    edits = 0
+    ref_words = 0
+    for record in records:
+        reference = normalise(record.get("reference", ""))
+        hypothesis = normalise(record.get("text", ""))
+        if reference:
+            edits += levenshtein(reference, hypothesis)
+            ref_words += len(reference)
+
     return {
         "clips": float(len(records)),
         "audio_s": total_audio_s,
         "total_ms": total_ms,
         "rtf": total_ms / (total_audio_s * 1000.0) if total_audio_s > 0 else 0.0,
+        "wer": (edits / ref_words) if ref_words else None,
         "peak_mb": max(float(r["peak_rss_kb"]) for r in records) / 1024.0,
         "load_ms": float(records[0].get("load_ms", 0.0)),
     }
@@ -183,8 +208,8 @@ def print_table(results: list[dict], reference_threads: int) -> None:
             baseline = item
             break
     print()
-    print("| beam | threads | clips | audio s | total s | RTF | peak MB | vs max threads |")
-    print("|---:|---:|---:|---:|---:|---:|---:|---:|")
+    print("| beam | threads | clips | audio s | total s | RTF | WER | peak MB | vs max threads |")
+    print("|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for item in sorted(results, key=lambda x: (x["beam"], x["threads"])):
         stats = item["stats"]
         delta = ""
@@ -192,10 +217,11 @@ def print_table(results: list[dict], reference_threads: int) -> None:
             delta = f"{(stats['rtf'] / baseline['stats']['rtf'] - 1.0) * 100:+.1f}%"
         elif item is baseline:
             delta = "baseline"
+        wer = "—" if stats["wer"] is None else f"{stats['wer'] * 100:.2f}%"
         print(
             f"| {item['beam']} | {item['threads']} | {stats['clips']:.0f} | "
             f"{stats['audio_s']:.1f} | {stats['total_ms'] / 1000.0:.2f} | "
-            f"{stats['rtf']:.3f} | {stats['peak_mb']:.0f} | {delta} |"
+            f"{stats['rtf']:.3f} | {wer} | {stats['peak_mb']:.0f} | {delta} |"
         )
     print()
     print(f"RTF is total median inference time / total audio duration. "
@@ -214,6 +240,10 @@ def main() -> None:
     parser.add_argument("--threads", default="2,4,6,8", help="comma-separated thread counts")
     parser.add_argument("--beams", default="3", help="comma-separated beam widths")
     parser.add_argument("--language", default="en", help="harness --language value (default: en)")
+    parser.add_argument("--min-audio-ctx", type=int, help="harness --min-audio-ctx (app default: 160)")
+    parser.add_argument("--audio-ctx-pad", type=int, help="harness --audio-ctx-pad (app default: 32)")
+    parser.add_argument("--audio-ctx", help="harness --audio-ctx (auto, full, or a frame count)")
+    parser.add_argument("--extra-arg", action="append", default=[], help="extra harness argument (repeatable)")
     parser.add_argument("--repeat", type=int, default=2, help="measured runs per clip (default: 2)")
     parser.add_argument("--warmup", type=int, default=1, help="discarded runs per clip (default: 1)")
     parser.add_argument("--no-dotprod", action="store_true",
@@ -248,6 +278,14 @@ def main() -> None:
     if not threads or not beams:
         die("--threads and --beams must not be empty")
 
+    extra_args = list(args.extra_arg)
+    if args.min_audio_ctx is not None:
+        extra_args += ["--min-audio-ctx", str(args.min_audio_ctx)]
+    if args.audio_ctx_pad is not None:
+        extra_args += ["--audio-ctx-pad", str(args.audio_ctx_pad)]
+    if args.audio_ctx is not None:
+        extra_args += ["--audio-ctx", args.audio_ctx]
+
     rows = read_manifest(manifest, args.clips)
     wavs = [(row, resolve_wav(row, manifest)) for row in rows]
 
@@ -276,7 +314,7 @@ def main() -> None:
             print(f"[bench] beam={beam} threads={thread_count} clips={len(wavs)}", flush=True)
             path = run_config(
                 args.serial, device_dir, beam, thread_count, args.language,
-                args.repeat, args.warmup, local_dir,
+                args.repeat, args.warmup, extra_args, local_dir,
             )
             results.append({
                 "beam": beam,
