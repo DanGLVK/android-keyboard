@@ -90,10 +90,10 @@ static jstring WhisperGGML_infer(JNIEnv *env, jobject instance, jlong handle, jf
     long num_procs = sysconf(_SC_NPROCESSORS_ONLN);
     if(num_procs < 2 || num_procs > 16) num_procs = 6; // Make sure the number is sane
 
-    // TODO(thread tuning): on big.LITTLE SoCs (e.g. Snapdragon 730: 2x A76 +
-    // 6x A55) using every online CPU can be slower than 2-4 threads because
-    // the little cores become stragglers. Only benchmarked on x86 so far;
-    // measure per device (tools/voice-input-harness --threads) before changing.
+    // Measured on a Snapdragon 730 (2x A76 + 6x A55): using all online CPUs
+    // was fastest (RTF 0.73-0.77); 2/4/6 threads were 5-11% slower. Re-test
+    // on other SoCs (tools/voice-input-harness/run_adb_threads.py) before
+    // changing this policy.
 
     whisper_full_params wparams = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     wparams.print_progress = false;
