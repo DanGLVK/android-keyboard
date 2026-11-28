@@ -20,6 +20,18 @@ data class MultiModelRunConfiguration(
     val languageSpecificModels: Map<Language, ModelLoader>
 )
 
+// Benchmarked on 97 LibriSpeech utterances + 125 TTS utterances: for English,
+// beam 3 produced the same WER as beam 5 (3.77% vs 3.77% on LibriSpeech and
+// 2.73% vs 2.73% on TTS) while using 16-22% less CPU time.  On 72 FLEURS
+// multilingual utterances beam 3 was 0.37 pp worse, so keep beam 5 outside
+// English.  Keep this policy in one place so the fallback model matches.
+private fun decodingModeFor(languages: Set<Language>): DecodingMode =
+    if (languages.isNotEmpty() && languages.all { it == Language.English }) {
+        DecodingMode.BeamSearch3
+    } else {
+        DecodingMode.BeamSearch5
+    }
+
 data class DecodingConfiguration(
     val glossary: List<String>,
     val languages: Set<Language>,
@@ -73,7 +85,7 @@ class MultiModelRunner(
                 prompt = glossary,
                 languages = allowedLanguages,
                 bailLanguages = bailLanguages,
-                decodingMode = DecodingMode.BeamSearch5,
+                decodingMode = decodingModeFor(decodingConfiguration.languages),
                 suppressNonSpeechTokens = decodingConfiguration.suppressSymbols,
                 partialResultCallback = {
                     callback.partialResult(it)
@@ -91,7 +103,7 @@ class MultiModelRunner(
                 prompt = glossary,
                 languages = arrayOf(e.language),
                 bailLanguages = arrayOf(),
-                decodingMode = DecodingMode.BeamSearch5,
+                decodingMode = if (e.language == "en") DecodingMode.BeamSearch3 else DecodingMode.BeamSearch5,
                 suppressNonSpeechTokens = decodingConfiguration.suppressSymbols,
                 partialResultCallback = {
                     callback.partialResult(it)

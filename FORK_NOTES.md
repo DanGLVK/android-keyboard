@@ -51,6 +51,20 @@ merging or rebasing.
 - `IMEManager` forwards them to created IMEs.
 - `LatinIME` schedules idle cleanup and forwards trim/low-memory events.
 
+## Voice input
+
+- Added `tools/voice-input-harness/` (host harness, TTS/LibriSpeech/FLEURS
+  corpus generators, WER/CER runner, quantizer). See
+  `VOICE_INPUT_BENCHMARK.md` for results.
+- Decoding uses `DecodingMode.BeamSearch3` when all requested languages are
+  English, and `BeamSearch5` otherwise. On 97 LibriSpeech + 125 TTS utterances
+  beam 3 produced identical English WER and used 16-22% less CPU time; on 72
+  FLEURS multilingual utterances it was 0.37 pp worse, hence the language check.
+- No other inference parameter was changed. The harness can test a shorter
+  `audio_ctx` floor/padding and Q4_K/Q5_1/Q6_K model variants; those are
+  documented as optional, not defaults, because their accuracy delta depends
+  on the corpus and device kernels.
+
 ## Measured impact
 
 Measured on a debug build in Waydroid x86_64 (absolute PSS is inflated by the debug
