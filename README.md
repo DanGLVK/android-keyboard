@@ -1,60 +1,133 @@
-# FUTO Keyboard
+# FUTO Keyboard (unofficial fork)
 
-The goal is to make a good modern keyboard that stays offline and doesn't spy on you. This keyboard is a fork of [LatinIME, The Android Open-Source Keyboard](https://android.googlesource.com/platform/packages/inputmethods/LatinIME), with significant changes made to it.
+> **Unofficial personal fork** of [FUTO Keyboard](https://github.com/futo-org/android-keyboard),
+> maintained by [DanGLVK](https://github.com/DanGLVK). Not affiliated with or
+> endorsed by FUTO. Distributed under the [FUTO Source First License 1.1-kb](LICENSE.md).
 
-Check out the [FUTO Keyboard website](https://keyboard.futo.tech/) for downloads and more information.
+This fork is an experiment in optimizing the keyboard's CPU and memory
+efficiency without changing functionality. All changes in this fork were made
+primarily using **DeepSeek V4.1 Flash**, with local builds and benchmarks on
+Waydroid and a phone.
 
-The code is licensed under the [FUTO Source First License 1.1](LICENSE.md).
+## Changes in this fork
 
-## Nightly builds
+- **Lower idle memory:** smaller, lazily loaded transformer LM; no f32
+  embedding copy; swipe, emoji and clipboard caches released when idle.
+- **Faster voice input:** beam 3 for English by default; arm64 builds use
+  ARMv8.2 dot-product kernels, `-O3`, thin LTO and `-mtune=cortex-a76`.
+- **New setting — Decoding speed:** *Balanced* (beam 3 for English, beam 5
+  otherwise), *Fast* (beam 3 everywhere) and *Fastest* (greedy + trimmed audio
+  context; Brazilian Portuguese label: *Extra Rápido*).
+- **Q5_K voice models:** ready-to-import English and multilingual files in
+  [`dist/voice-input-q5/`](dist/voice-input-q5/), about 85 MB lower peak RSS
+  than the Q8_0 originals.
+- **Model import dedupe:** importing the same model for several languages now
+  stores one content-addressed file instead of one copy per language.
+- **Side-by-side build:** the `unstable` flavor installs as
+  `org.futo.inputmethod.latin.unstable`.
 
-Usually, a build close to the current master is available at [https://dl.keyboard.futo.org/nightly.apk](https://dl.keyboard.futo.org/nightly.apk). Read more about it here: https://docs.keyboard.futo.tech/improvements/nightly
+## Mechanisms
 
-The "Check for updates manually" button in the nightly build will check against the latest nightly, allowing you to get updated this way. It's recommended to check it once immediately after first installation in case an older version got downloaded due to CDN cache.
+- **Lazy models and smaller caches:** the transformer LM uses a 512-token KV
+  window, loads on demand and unloads after a short idle period. The f32
+  token-embedding copy is gone, and swipe, emoji and clipboard caches are
+  dropped when the keyboard is idle.
+- **Beam search:** Whisper keeps several candidate transcriptions per step and
+  picks the best. Wider beams are more accurate but slower: Balanced uses beam 3
+  for English and beam 5 otherwise, Fast uses beam 3 everywhere, and Fastest
+  uses greedy decoding.
+- **Audio context:** the number of encoder frames is scaled to the recording
+  length. Fastest lowers the minimum from 160 to 112 frames and the padding from
+  32 to 8, skipping mostly-silent frames.
+- **Q5_K quantization:** weights are stored as 5-bit blocks; the model shrinks
+  from 253 MiB (Q8_0) to 167 MiB, reducing memory traffic at a small accuracy
+  cost.
+- **ARMv8.2 dotprod:** SDOT/UDOT instructions multiply four int8 pairs per
+  instruction, accelerating the quantized matrix products on Cortex-A75/A55 and
+  newer cores.
+- **Thin LTO and `-mtune=cortex-a76`:** link-time optimization across translation
+  units plus scheduling tuned for the phone's big cores.
+- **Content-addressed imports:** a model is named by its SHA-256, so importing
+  the same file for several languages reuses one file on disk.
 
-## Issue tracking and contributing
+## Benchmarks
 
-Please check the GitHub repository to report issues: [https://github.com/futo-org/android-keyboard/](https://github.com/futo-org/android-keyboard/)
+### Memory
 
-The source code is hosted on our [internal GitLab](https://gitlab.futo.org/keyboard/latinime) and mirrored to [GitHub](https://github.com/futo-org/android-keyboard/). As registration is closed on our internal GitLab, we use GitHub instead for issues and pull requests.
+Waydroid (x86_64, debug), keyboard process idle footprint after voice model unloading:
 
-If you want to help translate the app, please do so via our Pontoon instance: https://i18n-keyboard.futo.org/
+| Environment | Metric | Before | After |
+|---|---|---:|---:|
+| Waydroid (x86_64, debug) | Idle native heap | ~135 MB | ~45 MB |
+| Waydroid (x86_64, debug) | Idle PSS | ~216 MB | ~153 MB |
 
-Due to custom license, pull requests to this repository require signing a [CLA](https://cla.futo.org/) which you can do after opening a PR. Contributions to the [layouts repo](https://github.com/futo-org/futo-keyboard-layouts) don't require CLA as they're Apache-2.0
+### Voice input
 
-Please do not submit AI-generated pull requests, as these tend to make the codebase more difficult to understand. Pull requests made with clear heavy use of AI may be closed without comment. Please also avoid using AI to write issues, and try to explain it in your own words instead.
+Latency on a Snapdragon 730 (2× Cortex-A76 + 6× Cortex-A55):
 
-## Layouts
+| Test | Result |
+|---|---|
+| ARMv8.2 dotprod vs generic arm64 | **15–20% faster** (RTF 0.915 → 0.73–0.77) |
+| Thread count | 8 CPUs fastest; 2/4/6 threads 5–11% slower |
 
-If you want to contribute layouts, check out the [layouts repo](https://github.com/futo-org/futo-keyboard-layouts).
+Decoding modes (5 FLEURS clips, Q5_K):
+
+| Mode | RTF |
+|---|---:|
+| Balanced | 0.869 |
+| Fast | 0.808 |
+| Fastest | 0.661 |
+
+Accuracy (host harness):
+
+| Test | Result |
+|---|---|
+| Full 72-clip FLEURS, beam 3 | +0.37 pp multilingual WER |
+| Full 72-clip FLEURS, greedy | +1.85 pp multilingual WER |
+| English, beam 3 | unchanged |
+| Q5_K vs Q8_0 | +0.09 pp English; multilingual within noise |
+| Q5_K peak RSS | −85 MB |
+| Q4_K multilingual | +1.39 pp; rejected |
+
+*RTF (real-time factor) is inference time divided by audio duration; lower is better, and below 1.0 is faster than real time. WER (word error rate) is the percentage of words that differ from the reference; lower is better. “pp” means percentage points. Peak RSS is the maximum resident memory used during inference.*
+
+### Benchmark data
+
+- **Waydroid**: x86_64 Android emulator, debug build; used for the idle-memory
+  measurements.
+- **LibriSpeech**: public read English speech (dev-clean); 97 clips, 1,537
+  words.
+- **TTS English**: 125 synthetic Piper/espeak clips covering words, sentences,
+  numbers, noise and telephone-band audio.
+- **FLEURS**: Google’s public multilingual read-speech benchmark; 72 clips across
+  9 languages (1,082 words).
+- **Snapdragon 730**: 2× Cortex-A76 + 6× Cortex-A55; used for on-device latency
+  and thread measurements.
+
+Accuracy was measured with the host harness; device latency was measured on the
+phone.
+
+Details and caveats: [`VOICE_INPUT_IMPROVEMENTS.md`](VOICE_INPUT_IMPROVEMENTS.md)
+and [`VOICE_INPUT_BENCHMARK.md`](VOICE_INPUT_BENCHMARK.md).
 
 ## Building
 
-When cloning the repository, you must perform a recursive clone to fetch all dependencies:
-```
-git clone --recursive https://gitlab.futo.org/keyboard/latinime.git
-```
-
-If you forgot to specify recursive clone, use this to fetch submodules:
-```
-git submodule update --init --recursive
-```
-
-You can then open the project in Android Studio and build it that way, or use gradle commands:
-```
+```sh
+git clone --recursive https://github.com/DanGLVK/android-keyboard.git
+cd android-keyboard
 ./gradlew assembleUnstableDebug
-./gradlew assembleStableRelease
 ```
 
-## APK signing
+The `unstable` flavor is the intended test build. `assembleUnstableRelease`
+produces the arm64 release APK.
 
-For official FUTO Keyboard versions, you can verify the APK's signing key fingerprint for integrity.
+## License
 
-```
-Signing key fingerprint for all versions except Google Play:
+This fork is distributed under the same [FUTO Source First License 1.1-kb](LICENSE.md)
+as upstream. It is **source-available, not OSI open source**: modification and
+redistribution are limited to non-commercial, free-of-charge use, and the
+license, notices and payment functionality must be preserved. See `LICENSE.md`
+and `NOTICE`.
 
-MD5: 3A:BB:71:C6:BB:E4:92:27:B1:E3:5D:81:01:48:6A:B0
-SHA1: 5D:15:B3:6E:C9:6A:96:28:41:09:DD:62:93:0D:9C:39:9F:5F:06:43
-SHA-256: 74:3F:AD:58:64:AB:C4:26:50:0B:2D:C2:C4:7C:8A:D3:24:CB:CD:16:03:3F:80:16:99:48:41:35:63:74:F9:95
-
-```
+Fork builds are signed with a local key and are not official FUTO builds. For
+official signed releases, use <https://keyboard.futo.tech/>.
