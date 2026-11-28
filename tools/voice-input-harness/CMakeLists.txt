@@ -31,7 +31,12 @@ target_compile_options(voice-input-harness PRIVATE
     -Wno-unused-function -Wno-unused-parameter
 )
 
-target_link_libraries(voice-input-harness PRIVATE m pthread)
+# Android has no separate libpthread and needs liblog for the AKLOG macros.
+if(ANDROID)
+    target_link_libraries(voice-input-harness PRIVATE m log)
+else()
+    target_link_libraries(voice-input-harness PRIVATE m pthread)
+endif()
 
 add_executable(requantize
     requantize.cpp

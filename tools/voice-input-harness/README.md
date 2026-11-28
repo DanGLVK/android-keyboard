@@ -1,8 +1,10 @@
 # Voice-input benchmark harness
 
-Host-side harness for the FUTO Keyboard Whisper models. It mirrors the
-inference parameters in `native/jni/org_futo_voiceinput_WhisperGGML.cpp` and
-scores a manifest of WAV files with WER/CER, latency, RTF, and RSS.
+Host-side and on-device harness for the FUTO Keyboard Whisper models. It
+mirrors the inference parameters in
+`native/jni/org_futo_voiceinput_WhisperGGML.cpp` and scores a manifest of WAV
+files with WER/CER, latency, RTF, and RSS. The same harness can be cross-built
+for arm64 and driven over adb to measure real phone timings.
 
 Everything here is test tooling; it is not part of the Android build.
 
@@ -149,6 +151,35 @@ Metrics:
 * **RTF** is median runtime / audio duration. Below 1.0 is faster than
   real time.
 * **peak RSS** is the harness's `VmHWM`; ~253 MB of that is the Q8_0 model.
+
+## Android device benchmarks
+
+`run_adb_threads.py` cross-builds the harness with the NDK, pushes it (plus a
+model and a subset of a manifest) to `/data/local/tmp`, runs a beam/thread
+matrix, and pulls the JSONL results back:
+
+```sh
+export ANDROID_NDK_HOME=/path/to/android-ndk   # or pass --ndk
+python3 tools/voice-input-harness/run_adb_threads.py \
+  --model dist/voice-input-q5/voice-input-english-244-q5_k.bin \
+  --manifest build/voice-input-harness/corpus/en_libri.tsv \
+  --clips 8 --threads 2,4,6,8 --beams 3 --repeat 2
+```
+
+The arm64 build defaults to `-march=armv8.2-a+dotprod`, matching the app.
+Pass `--no-dotprod` to build a generic arm64 binary and measure the
+difference:
+
+```sh
+python3 tools/voice-input-harness/run_adb_threads.py --no-dotprod \
+  --threads 8 --beams 3 --clips 8 --repeat 2
+```
+
+Both variants get their own device directory and results directory under
+`build/voice-input-harness-android-results/`; each run is stored in a
+timestamped subdirectory (override with `--tag`). The script only creates the
+device directory, pushes files, runs the harness, and pulls output; it does
+not inspect device properties.
 
 ## Re-quantisation
 
