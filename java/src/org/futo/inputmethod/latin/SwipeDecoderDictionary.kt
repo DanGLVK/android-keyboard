@@ -318,6 +318,7 @@ class SwipeDecoderDictionary(val context: Context, val locale: Locale) : Diction
         }
     }
 
+    @Volatile
     var decoder: SwipeDecoder? = null
 
     object BeamValues {
@@ -446,10 +447,6 @@ class SwipeDecoderDictionary(val context: Context, val locale: Locale) : Diction
             ?.takeLast(10)
             ?: emptyList()
 
-        val decoder = getOrInitDecoder()
-        decoder.setContext(wordsContext)
-        appliedTrieWeights = trieWeights
-
         val isMultiSwipe = (left.size + right.size) > 1
         val beamWidth = when {
             isMultiSwipe && !useHighBeam -> BeamValues.midBeam
@@ -459,25 +456,36 @@ class SwipeDecoderDictionary(val context: Context, val locale: Locale) : Diction
 
         val topK = if(useHighBeam) 4 else 1
 
+        var scoring: SwipeDecoder.Scoring? = null
+        var lastTiming: SwipeDecoder.Timing? = null
         val results = synchronized(BinaryDictionary.sTrieUsageLock) {
+            // Keep decoder creation and use under the same lock as closeDecoder(), so an idle
+            // release can never pull the model out from underneath an in-flight swipe.
+            val decoder = getOrInitDecoder()
+            decoder.setContext(wordsContext)
+            appliedTrieWeights = trieWeights
+
             if(appliedTries?.isEmpty() != false) {
                 Log.e("SwipeDecoderDictionary", "Applied tries are blank! $appliedTries")
                 return null
             }
-            decoder.recognize(
+            val recognized = decoder.recognize(
                  left.toTypedArray(), right.toTypedArray(),
                  topK = topK,
                  beamWidth = beamWidth,
                  trieWeights = trieWeights
             )
+            scoring = decoder.scoring
+            lastTiming = decoder.lastTiming()
+            recognized
         }
 
         // basically update it at end of swiping
-        if(useHighBeam) appliedScoring.value = decoder.scoring
+        if(useHighBeam) scoring?.let { appliedScoring.value = it }
 
         if(BuildConfig.DEBUG || System.currentTimeMillis() < debugLogUntil) {
             Log.d("SwipeDecoderDictionary", "Beam width: ${beamWidth} (multiswipe=$isMultiSwipe useHighBeam=$useHighBeam)")
-            Log.d("SwipeDecoderDictionary", "Timing: ${decoder.lastTiming()}")
+            Log.d("SwipeDecoderDictionary", "Timing: $lastTiming")
             Log.d("SwipeDecoderDictionary", "Left = $left")
             Log.d("SwipeDecoderDictionary", "Right = $right")
 
@@ -524,23 +532,25 @@ class SwipeDecoderDictionary(val context: Context, val locale: Locale) : Diction
     data class PendingLayoutInfo(val layout: LayoutInfoForModel, val tries: List<Long>)
     private var pendingLayoutInfo: PendingLayoutInfo? = null
     private fun applyPendingLayoutInfo() {
-        decoder?.let { d ->
-            pendingLayoutInfo?.let { pend ->
-                //Log.d("SwipeDecoderDictionary", "Applying layout info: $pend")
-                d.setMode(
-                    letters=pend.layout.letters,
-                    cx=pend.layout.xs.toFloatArray(),
-                    cy=pend.layout.ys.toFloatArray(),
-                    tries=pend.tries.toLongArray(),
-                    decoderPath=getFilePath(context, pend.layout.decoder),
-                    lmModelPath=getFilePath(context, pend.layout.lm),
-                    lmVocabPath=getFilePath(context, vocabFor(pend.layout.lm))
-                )
-                appliedScoring.value = d.scoring
-                appliedLayoutInfo = pend.layout
-                appliedTries = pend.tries.toLongArray()
+        synchronized(BinaryDictionary.sTrieUsageLock) {
+            decoder?.let { d ->
+                pendingLayoutInfo?.let { pend ->
+                    //Log.d("SwipeDecoderDictionary", "Applying layout info: $pend")
+                    d.setMode(
+                        letters=pend.layout.letters,
+                        cx=pend.layout.xs.toFloatArray(),
+                        cy=pend.layout.ys.toFloatArray(),
+                        tries=pend.tries.toLongArray(),
+                        decoderPath=getFilePath(context, pend.layout.decoder),
+                        lmModelPath=getFilePath(context, pend.layout.lm),
+                        lmVocabPath=getFilePath(context, vocabFor(pend.layout.lm))
+                    )
+                    appliedScoring.value = d.scoring
+                    appliedLayoutInfo = pend.layout
+                    appliedTries = pend.tries.toLongArray()
+                }
+                pendingLayoutInfo = null
             }
-            pendingLayoutInfo = null
         }
     }
 
@@ -549,13 +559,38 @@ class SwipeDecoderDictionary(val context: Context, val locale: Locale) : Diction
         applyPendingLayoutInfo()
     }
 
+    /**
+     * Release the ExecuTorch encoder/decoder and the context LM. They are reloaded lazily the
+     * next time the user swipes. Safe to call from a background thread.
+     */
+    fun closeDecoder() {
+        var closed = false
+        synchronized(BinaryDictionary.sTrieUsageLock) {
+            decoder?.let {
+                decoder = null
+                try {
+                    it.close()
+                    closed = true
+                } catch (e: Exception) {
+                    Log.w("SwipeDecoderDictionary", "Failed to close swipe decoder", e)
+                }
+            }
+        }
+        if (closed) {
+            // The next suggestion must rebuild the trie handles before the decoder is recreated.
+            DictionaryFacilitatorImpl.invalidateSwipeTries()
+        }
+    }
+
     override fun isInDictionary(word: String?): Boolean {
         return false
     }
 
     fun invalidateTries() {
-        if(appliedTries?.isEmpty() != false) return
-        decoder?.setMode(tries = emptyList<Long>().toLongArray())
-        appliedTries = null
+        synchronized(BinaryDictionary.sTrieUsageLock) {
+            if(appliedTries?.isEmpty() != false) return
+            decoder?.setMode(tries = emptyList<Long>().toLongArray())
+            appliedTries = null
+        }
     }
 }

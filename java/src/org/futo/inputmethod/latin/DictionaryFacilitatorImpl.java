@@ -106,6 +106,15 @@ public class DictionaryFacilitatorImpl implements DictionaryFacilitator {
         swipeDecoderDictionary.invalidateTries();
     }
 
+    /**
+     * Force the swipe layout/trie information to be rebuilt. Used when the swipe decoder was
+     * released for memory reasons; the next suggestion rebuilds the handles and the next swipe
+     * lazily recreates the decoder.
+     */
+    public static void invalidateSwipeTries() {
+        sTriesAreInvalid = true;
+    }
+
     @Override
     public void setValidSpellingWordReadCache(final LruCache<String, Boolean> cache) {
         mValidSpellingWordReadCache = cache;

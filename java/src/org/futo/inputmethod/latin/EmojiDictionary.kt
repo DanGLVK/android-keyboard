@@ -24,6 +24,9 @@ class EmojiDictionary(locale: Locale) : Dictionary(TYPE_EMOJI, locale) {
     ): ArrayList<SuggestedWords.SuggestedWordInfo?>? {
         if(DataStoreHelper.getSetting(SHOW_EMOJI_SUGGESTIONS) == false) return arrayListOf()
 
+        // Caches may have been released under memory pressure; reload them in the background.
+        PersistentEmojiState.ensureTranslationsLoaded(mLocale)
+
         var emoji: String? = null
         if(!typedWord.isEmpty()) {
             if(isWordValidForShortcut((typedWord)))

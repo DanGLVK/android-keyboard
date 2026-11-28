@@ -22,6 +22,13 @@ interface IMEInterface {
     fun onDestroy()
     fun onDeviceUnlocked()
 
+    /** The IME window was hidden; implementations may release expensive caches after a delay. */
+    fun onWindowHidden() { }
+    /** The IME window is visible again; cancel any pending release. */
+    fun onWindowShown() { }
+    /** System is under memory pressure; release everything that can be rebuilt. */
+    fun onTrimMemory() { }
+
     // State
     fun onStartInput()
     fun onLayoutUpdated(layout: KeyboardLayoutSetV2)

@@ -84,6 +84,9 @@ val UseExpandableSuggestionsForGeneralIME = SettingsKey(
  *
  * Uses BinaryDictionary, etc
  */
+// Keep the model for a short grace period so switching between fields doesn't reload it.
+private const val MODEL_UNLOAD_DELAY_MS = 10_000L
+
 class GeneralIME(val helper: IMEHelper) : IMEInterface, WordLearner, SuggestionStripViewAccessor, OnGetSuggestedWordsCallbackWithInputStyle {
     private val TAG = "GeneralIME"
     private val context = helper.context
@@ -227,12 +230,45 @@ class GeneralIME(val helper: IMEHelper) : IMEInterface, WordLearner, SuggestionS
     }
 
     override fun onDestroy() {
+        modelUnloadJob?.cancel()
         dictionaryFacilitator.closeDictionaries()
         languageModelFacilitator.saveHistoryLog()
 
         runBlocking {
             languageModelFacilitator.destroyModel()
             languageModelFacilitator.close()
+        }
+    }
+
+    // The transformer model is by far the largest allocation in the process. Keep it while the
+    // user is actively typing, but release it shortly after the IME goes away. It is reloaded
+    // lazily on the next prediction, so functionality is unchanged.
+    private var modelUnloadJob: Job? = null
+    private fun cancelModelUnload() {
+        modelUnloadJob?.cancel()
+        modelUnloadJob = null
+    }
+
+    private fun scheduleModelUnload() {
+        modelUnloadJob?.cancel()
+        modelUnloadJob = helper.lifecycleScope.launch {
+            delay(MODEL_UNLOAD_DELAY_MS)
+            languageModelFacilitator.destroyModel()
+        }
+    }
+
+    override fun onWindowHidden() {
+        scheduleModelUnload()
+    }
+
+    override fun onWindowShown() {
+        cancelModelUnload()
+    }
+
+    override fun onTrimMemory() {
+        cancelModelUnload()
+        helper.lifecycleScope.launch {
+            languageModelFacilitator.destroyModel()
         }
     }
 
@@ -243,6 +279,7 @@ class GeneralIME(val helper: IMEHelper) : IMEInterface, WordLearner, SuggestionS
     private val expandableExpandableCfg = ExpandableSuggestionBarConfiguration(true, false)
     private var expandableCfg: ExpandableSuggestionBarConfiguration = NonExpandableSuggestionBar
     override fun onStartInput() {
+        cancelModelUnload()
         expandableCfg = if(helper.context.getSetting(UseExpandableSuggestionsForGeneralIME)) {
             expandableExpandableCfg
         } else {
@@ -290,6 +327,7 @@ class GeneralIME(val helper: IMEHelper) : IMEInterface, WordLearner, SuggestionS
         dictionaryFacilitator.onFinishInput(context)
         updateSuggestionJob?.cancel()
         delayedSync()
+        scheduleModelUnload()
     }
 
     override fun onUpdateSelection(

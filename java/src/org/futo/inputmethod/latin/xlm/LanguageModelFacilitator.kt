@@ -205,7 +205,9 @@ public class LanguageModelFacilitator(
                 values.ngramContext,
                 proximityInfoHandle,
                 autocorrectThreshold,
-                userDictionary.getWords(listOf(locale)).map { it.word },
+                userDictionary.getWords(listOf(locale))
+                    .sortedByDescending { it.frequency }
+                    .map { it.word },
                 arrayOf()
             )
         }catch (e: ModelLoadingException) {
@@ -224,6 +226,10 @@ public class LanguageModelFacilitator(
 
     suspend fun getLanguageModelSuggestions(values: PredictionInputValues): ArrayList<SuggestedWordInfo>? {
         if(values.composedData.mTypedWord.length > BinaryDictionary.DICTIONARY_MAX_WORD_LENGTH-1)
+            return null
+
+        // Nothing to predict from in an empty field: avoid extracting/loading the model at all.
+        if(values.composedData.mTypedWord.isEmpty() && values.ngramContext.fullContext.isBlank())
             return null
 
         val lmSuggestions = runLanguageModel(values)

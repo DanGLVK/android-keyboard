@@ -236,7 +236,14 @@ internal fun sanitizeClipboardText(text: String, maxLength: Int = 64): String {
 }
 
 object ClipboardThumbCache {
-    private val cache = LruCache<String, ImageBitmap>(20)
+    // Bound by bytes, not entry count: a 384x384 ARGB thumbnail is ~590 KB, so a 20-entry
+    // count-bound cache could hold >10 MB of bitmaps.
+    private const val MAX_CACHE_BYTES = 8 * 1024 * 1024
+
+    private val cache = object : LruCache<String, ImageBitmap>(MAX_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            value.width * value.height * 4
+    }
 
     fun getOrPut(path: String, lambda: () -> ImageBitmap?): ImageBitmap?
         = cache[path] ?: lambda()?.also { cache.put(path, it) }

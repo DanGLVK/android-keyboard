@@ -25,7 +25,13 @@
 
 class LanguageModel;
 
-#define LLAMA_CONTEXT_SIZE 2048
+// The keyboard only ever feeds the LM the last few words (see safeguardContext in
+// LanguageModel.kt), so a small KV window is enough. This also bounds the KV cache and the
+// worst-case compute graph, which used to dominate the process footprint.
+#define LLAMA_CONTEXT_SIZE 512
+// Number of tokens evaluated per llama_decode() call. The prompt is already decoded in chunks
+// of this size, so lowering it does not change what the model sees.
+#define LLAMA_BATCH_SIZE 64
 class LlamaAdapter {
 public:
     int getVocabSize() const;
@@ -40,7 +46,8 @@ public:
     llama_model *model{};
     llama_batch batch{};
 
-    std::vector<float> embeddings;
+    // Dequantize a single row of token_embd.weight into out (n_embd floats).
+    bool getTokenEmbedding(int token, float *out) const;
 
     std::vector<float> encoder_weight = {};
     std::vector<float> encoder_bias = {};

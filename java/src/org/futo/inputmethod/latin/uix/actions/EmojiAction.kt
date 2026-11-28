@@ -935,6 +935,8 @@ class PersistentEmojiState : PersistentActionState {
         // Language name to translations
         private val loadedTranslations: HashMap<String, EmojiTranslations> = hashMapOf()
         private val loadedTranslatedShortcuts: HashMap<String, Map<String, String>> = hashMapOf()
+        private val cacheLock = Any()
+        @Volatile private var appContext: Context? = null
 
         @JvmStatic
         fun getTranslationForLocale(locale: Locale): EmojiTranslations? {
@@ -969,14 +971,29 @@ class PersistentEmojiState : PersistentActionState {
 
         @JvmStatic
         fun getShortcut(locale: Locale, text: String): String? {
-            return loadedTranslatedShortcuts[locale.language]?.get(text)
+            return synchronized(cacheLock) {
+                loadedTranslatedShortcuts[locale.language]?.get(text)
+            }
+        }
+
+        /** Reload translations if a memory cleanup dropped them. */
+        @JvmStatic
+        fun ensureTranslationsLoaded(locale: Locale) {
+            val context = appContext ?: return
+            synchronized(cacheLock) {
+                if (locale.language in loadedTranslations) return
+            }
+            loadTranslationsForLanguage(context, locale)
         }
 
         @JvmStatic
         fun loadTranslationsForLanguage(context: Context, locale: Locale) {
+            appContext = context.applicationContext
             val language = locale.language
-            if (loadedTranslations.contains(language)) return
-            loadedTranslations.put(language, EmojiTranslations(hashMapOf()))
+            synchronized(cacheLock) {
+                if (loadedTranslations.contains(language)) return
+                loadedTranslations.put(language, EmojiTranslations(hashMapOf()))
+            }
 
             if(language == "en") {
                 // Shortcuts are sourced from gemoji
@@ -1028,7 +1045,11 @@ class PersistentEmojiState : PersistentActionState {
                                 }
                     }.reversed().toMap()
 
-                    if(language != "en") loadedTranslatedShortcuts.put(language, aliases)
+                    if(language != "en") {
+                        synchronized(cacheLock) {
+                            loadedTranslatedShortcuts.put(language, aliases)
+                        }
+                    }
                 }
             }
 
@@ -1131,23 +1152,41 @@ class PersistentEmojiState : PersistentActionState {
                     }
                 }
 
-                loadedTranslatedShortcuts["en"] = englishShortcuts
-                    .sortedByDescending { it.score }
-                    .distinctBy { it.shortcut }
-                    .associate { it.shortcut to it.emoji }
+                synchronized(cacheLock) {
+                    loadedTranslatedShortcuts["en"] = englishShortcuts
+                        .sortedByDescending { it.score }
+                        .distinctBy { it.shortcut }
+                        .associate { it.shortcut to it.emoji }
+                }
 
                 loadedTranslations["en_gemoji"] = EmojiTranslations(englishTranslations)
+            }
+        }
+
+        // All of this can be rebuilt from resources / DataStore on demand. Releasing it on
+        // memory pressure returns several MB (the gemoji JSON and the per-language maps).
+        @JvmStatic
+        fun clearCaches() {
+            synchronized(cacheLock) {
+                emojis.value = null
+                emojiMap.clear()
+                loadedTranslations.clear()
+                loadedTranslatedShortcuts.clear()
             }
         }
 
         @JvmStatic
         fun transformEmojiToLastSkinTone(emoji: String): String {
             val skintone = DataStoreHelper.getSetting(LastUsedSkinTone)
-            return generateSkinToneVariantOf(emoji, skintone, emojiMap)
+            return synchronized(cacheLock) {
+                generateSkinToneVariantOf(emoji, skintone, emojiMap)
+            }
         }
     }
 
-    override suspend fun cleanUp() { }
+    override suspend fun cleanUp() {
+        clearCaches()
+    }
     override fun close() { }
 }
 

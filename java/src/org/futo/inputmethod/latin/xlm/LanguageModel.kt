@@ -21,6 +21,11 @@ val LanguageModelScope = newSingleThreadContext("LanguageModel")
 
 class ModelLoadingException(message: String): Exception(message)
 
+// The glossary is folded into the prompt, so keep it bounded. The transformer context window
+// (512 tokens) must also leave room for the real context and the per-key embeds.
+private const val MAX_GLOSSARY_WORDS = 64
+private const val MAX_GLOSSARY_CHARS = 1024
+
 data class ComposeInfo(
     val partialWord: String,
     val xCoords: IntArray,
@@ -165,8 +170,11 @@ class LanguageModel(
 
         if (personalDictionary.isNotEmpty()) {
             val glossary = StringBuilder()
-            for (s in personalDictionary) {
-                glossary.append(s.trim { it <= ' ' }).append(", ")
+            for (s in personalDictionary.take(MAX_GLOSSARY_WORDS)) {
+                val word = s.trim { it <= ' ' }
+                if (word.isEmpty()) continue
+                if (glossary.length + word.length > MAX_GLOSSARY_CHARS) break
+                glossary.append(word).append(", ")
             }
             if (glossary.length > 2) {
                 context = """
@@ -186,6 +194,11 @@ class LanguageModel(
         ngramContext: NgramContext,
         personalDictionary: List<String>,
     ): List<SuggestedWordInfo>? = withContext(LanguageModelScope) {
+        // Nothing to rescore against when both the current word and the surrounding text are empty.
+        if (composedData.mTypedWord.isEmpty() && ngramContext.fullContext.isBlank()) {
+            return@withContext null
+        }
+
         if (mNativeState == 0L) {
             loadModel()
             Log.d("LanguageModel", "Exiting because mNativeState == 0")
@@ -337,6 +350,10 @@ class LanguageModel(
         personalDictionary: List<String>,
         bannedWords: Array<String>
     ): ArrayList<SuggestedWordInfo>? = withContext(LanguageModelScope) {
+        // Don't even load the model for an empty field: there is no word or context to predict from.
+        if (composedData.mTypedWord.isEmpty() && ngramContext.fullContext.isBlank()) {
+            return@withContext null
+        }
         if(!loadModelIfNeeded()) return@withContext null
         if(composedData.mIsBatchMode) return@withContext null
         var composeInfo = getComposeInfo(composedData)

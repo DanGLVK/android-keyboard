@@ -2,7 +2,9 @@
 
 #include "org_futo_inputmethod_latin_xlm_LanguageModel.h"
 
+#include <algorithm>
 #include <cstring> // for memset()
+#include <utility>
 #include <vector>
 
 #include "jni.h"
@@ -338,16 +340,45 @@ struct LanguageModelState {
         return (int)i;
     }
 
-    DecodeResult DecodePromptAndMixes(const token_sequence &prompt, const std::vector<TokenMix> &mixes) {
+    DecodeResult DecodePromptAndMixes(const token_sequence &prompt_arg, const std::vector<TokenMix> &mixes) {
         TIME_START(PromptDecode)
         llama_context *ctx = model->context();
+
+        // The LM is trained with a much larger window than the keyboard needs, but the KV cache
+        // is the size of n_ctx. Keep the prompt plus the embeds inside the cache, keeping BOS
+        // and the most recent tokens. This makes an oversized personal-dictionary glossary safe.
+        token_sequence prompt = prompt_arg;
+        // Never let the per-key embeds alone overflow the cache.
+        const size_t max_mixes = LLAMA_CONTEXT_SIZE > 1 ? LLAMA_CONTEXT_SIZE - 1 : 0;
+        std::vector<TokenMix> active_mixes(
+                mixes.begin(), mixes.begin() + std::min(mixes.size(), max_mixes));
+        const size_t reserved = active_mixes.size() + 1;
+        if (prompt.size() + reserved > LLAMA_CONTEXT_SIZE) {
+            const size_t max_prompt = LLAMA_CONTEXT_SIZE > reserved
+                    ? LLAMA_CONTEXT_SIZE - reserved : 0;
+            token_sequence trimmed;
+            if (max_prompt > 0) {
+                trimmed.reserve(max_prompt);
+                if (prompt.size() > max_prompt && prompt.front() == 1) {
+                    // Preserve BOS and drop the oldest tokens after it
+                    trimmed.push_back(prompt.front());
+                    if (max_prompt > 1) {
+                        trimmed.insert(trimmed.end(), prompt.end() - (max_prompt - 1),
+                                       prompt.end());
+                    }
+                } else {
+                    trimmed.insert(trimmed.end(), prompt.end() - max_prompt, prompt.end());
+                }
+            }
+            prompt = std::move(trimmed);
+        }
         llama_batch batch = model->adapter->batch;
         LlamaAdapter *llamaAdapter = model->adapter.get();
 
         size_t n_embd = llama_n_embd(llama_get_model(ctx));
         size_t n_vocab = llama_n_vocab(llama_get_model(ctx));
 
-        auto prompt_ff = transformer_context_fastforward(model->transformerContext, prompt, !mixes.empty());
+        auto prompt_ff = transformer_context_fastforward(model->transformerContext, prompt, !active_mixes.empty());
 
         int n_batch = llamaAdapter->n_batch;
 
@@ -363,8 +394,8 @@ struct LanguageModelState {
                     batch.logits[i] = false;
                 }
 
-                batch.logits[batch.n_tokens - 1] = (int8_t)(mixes.empty());
-                if(mixes.empty()) head = batch.n_tokens - 1;
+                batch.logits[batch.n_tokens - 1] = (int8_t)(active_mixes.empty());
+                if(active_mixes.empty()) head = batch.n_tokens - 1;
 
                 llama_kv_cache_seq_rm(ctx, 0, (llama_pos)prompt_ff.second, -1);
 
@@ -384,11 +415,12 @@ struct LanguageModelState {
         size_t size = prompt.size();
 
         std::vector<float> embeds;
+        std::vector<float> token_embedding(n_embd);
 
         bool useEncoder = !llamaAdapter->encoder_weight.empty();
         //AKLOGI("DecodePromptAndMixes: useEncoder=%d", useEncoder);
 
-        for(auto &mix : mixes) {
+        for(auto &mix : active_mixes) {
 
             int num_added = 0;
 
@@ -411,12 +443,13 @@ struct LanguageModelState {
                     if (t.weight < EPS) continue;
                     if (t.token < 0 || t.token >= (int)n_vocab) continue;
 
-                    float *src = llamaAdapter->embeddings.data() +
-                                 (t.token * n_embd);
+                    if (!llamaAdapter->getTokenEmbedding(t.token, token_embedding.data())) {
+                        continue;
+                    }
                     float weight = t.weight;
 
                     for (size_t i = 0; i < n_embd; i++) {
-                        mix_f[i] += src[i] * weight;
+                        mix_f[i] += token_embedding[i] * weight;
                     }
 
                     num_added++;
@@ -434,9 +467,9 @@ struct LanguageModelState {
         TIME_END(EmbedMixing)
 
         TIME_START(CachedMixAmount)
-        int n_tokens = int32_t(mixes.size());
-        int n_past = GetCachedMixAmount(mixes);
-        past_mixes = mixes;
+        int n_tokens = int32_t(active_mixes.size());
+        int n_past = GetCachedMixAmount(active_mixes);
+        past_mixes = active_mixes;
 
         if(!prompt_ff.first.empty()) n_past = 0; // We have to recompute embeds completely if prompt changed
         llama_kv_cache_seq_rm(ctx, 0, (llama_pos)prompt.size() + n_past, -1);

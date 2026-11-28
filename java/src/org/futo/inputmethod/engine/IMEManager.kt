@@ -127,6 +127,18 @@ class IMEManager(
         imes.forEach { it.value.onDeviceUnlocked() }
     }
 
+    fun onWindowHidden() {
+        imes.forEach { it.value.onWindowHidden() }
+    }
+
+    fun onWindowShown() {
+        imes.forEach { it.value.onWindowShown() }
+    }
+
+    fun onTrimMemory() {
+        imes.forEach { it.value.onTrimMemory() }
+    }
+
     private var inInput = false
     fun onStartInput() {
         val ime = getActiveIME(settings.current)

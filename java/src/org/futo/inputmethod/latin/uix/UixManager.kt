@@ -126,6 +126,7 @@ import org.futo.inputmethod.latin.uix.actions.ActionRegistry
 import org.futo.inputmethod.latin.uix.actions.AllActions
 import org.futo.inputmethod.latin.uix.actions.BugViewerAction
 import org.futo.inputmethod.latin.uix.actions.BugViewerState
+import org.futo.inputmethod.latin.uix.actions.EmojiAction
 import org.futo.inputmethod.latin.uix.actions.KeyboardModeAction
 import org.futo.inputmethod.latin.uix.actions.PersistentEmojiState
 import org.futo.inputmethod.latin.uix.actions.keyCode
@@ -1448,9 +1449,15 @@ class UixManager(private val latinIME: LatinIME) {
 
     fun cleanUpPersistentStates() {
         for((key, value) in persistentStates.entries) {
-            if(currWindowAction != key) {
+            if(currWindowAction.value != key) {
                 latinIME.lifecycleScope.launch { value?.cleanUp() }
             }
+        }
+
+        // The emoji caches are static (they power emoji suggestions even if the picker was never
+        // opened), so they are not covered by the per-action state above.
+        if(currWindowAction.value != EmojiAction) {
+            PersistentEmojiState.clearCaches()
         }
     }
 

@@ -1,6 +1,7 @@
 package org.futo.inputmethod.latin
 
 import android.content.BroadcastReceiver
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -52,6 +53,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -81,6 +83,7 @@ import org.futo.inputmethod.latin.uix.dataStore
 import org.futo.inputmethod.latin.uix.differsFrom
 import org.futo.inputmethod.latin.uix.forceUnlockDatastore
 import org.futo.inputmethod.latin.uix.getSetting
+import org.futo.inputmethod.latin.uix.actions.clipboard.ClipboardThumbCache
 import org.futo.inputmethod.latin.uix.getSettingBlocking
 import org.futo.inputmethod.latin.uix.getSettingFlow
 import org.futo.inputmethod.latin.uix.isDirectBootUnlocked
@@ -118,6 +121,11 @@ val HideKeyboardWhenHardKeyboardConnected = SettingsKey(
     booleanPreferencesKey("hideKeyboardWhenHardKeyboardConnected"),
     false
 )
+
+// Release the swipe model shortly after the IME disappears. Emoji/clipboard state is cheaper to
+// reload, so give it a longer grace period before dropping it too.
+private const val SWIPE_UNLOAD_DELAY_MS = 15_000L
+private const val PERSISTENT_STATE_CLEANUP_DELAY_MS = 60_000L
 
 private class UnlockedBroadcastReceiver(val onDeviceUnlocked: () -> Unit) : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
@@ -511,6 +519,7 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
     private var destroying = false
     override fun onDestroy() {
         destroying = true
+        cancelIdleCleanup()
         unregisterReceiver(unlockReceiver)
         stopJobs()
         viewModelStore.clear()
@@ -626,6 +635,7 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        cancelIdleCleanup()
         onSizeMaybeUpdated()
         imeManager.onStartInput()
         latinIMELegacy.onStartInputView(info, restarting)
@@ -651,8 +661,31 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
         latinIMELegacy.onCurrentInputMethodSubtypeChanged(newSubtype)
     }
 
+    private var idleCleanupJob: Job? = null
+
+    private fun cancelIdleCleanup() {
+        idleCleanupJob?.cancel()
+        idleCleanupJob = null
+    }
+
+    private fun scheduleIdleCleanup() {
+        idleCleanupJob?.cancel()
+        idleCleanupJob = lifecycleScope.launch {
+            delay(SWIPE_UNLOAD_DELAY_MS)
+            withContext(Dispatchers.Default) {
+                DictionaryFacilitatorImpl.swipeDecoderDictionary?.closeDecoder()
+            }
+
+            delay(PERSISTENT_STATE_CLEANUP_DELAY_MS)
+            uixManager.cleanUpPersistentStates()
+            ClipboardThumbCache.clear()
+        }
+    }
+
     override fun onWindowShown() {
         super.onWindowShown()
+        cancelIdleCleanup()
+        imeManager.onWindowShown()
         latinIMELegacy.onWindowShown()
         updateColorsIfDynamicChanged()
     }
@@ -661,6 +694,8 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
         super.onWindowHidden()
         latinIMELegacy.onWindowHidden()
         uixManager.onInputFinishing()
+        imeManager.onWindowHidden()
+        scheduleIdleCleanup()
     }
 
     override fun onUpdateSelection(
@@ -815,12 +850,32 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
 
     override fun onLowMemory() {
         super.onLowMemory()
-        uixManager.cleanUpPersistentStates()
+        releaseMemory(clearActionCaches = true)
     }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        uixManager.cleanUpPersistentStates()
+        // Level 5 (RUNNING_MODERATE) happens often enough during normal use that releasing the
+        // models there would cause reload thrash. From RUNNING_LOW upwards it is worth it.
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            // Don't drop the emoji caches while the keyboard is still visible: they are only
+            // reloaded on the next input start, so emoji suggestions would go missing until then.
+            val clearActionCaches =
+                level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN || !isInputViewShown
+            releaseMemory(clearActionCaches)
+        }
+    }
+
+    private fun releaseMemory(clearActionCaches: Boolean) {
+        cancelIdleCleanup()
+        imeManager.onTrimMemory()
+        if (clearActionCaches) {
+            uixManager.cleanUpPersistentStates()
+            ClipboardThumbCache.clear()
+        }
+        lifecycleScope.launch(Dispatchers.Default) {
+            DictionaryFacilitatorImpl.swipeDecoderDictionary?.closeDecoder()
+        }
     }
 
     @RequiresApi(Build.VERSION_CODES.R)

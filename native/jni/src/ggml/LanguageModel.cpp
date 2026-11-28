@@ -13,6 +13,22 @@ LlamaAdapter::~LlamaAdapter() {
     llama_free(context);
 }
 
+bool LlamaAdapter::getTokenEmbedding(int token, float *out) const {
+    auto tensor = llama_get_model_tensor(model, "token_embd.weight");
+    if (tensor == nullptr || token < 0 || token >= (int) tensor->ne[1]
+            || tensor->ne[0] != (size_t) llama_n_embd(model)) {
+        return false;
+    }
+
+    const char *row = (const char *) tensor->data + (size_t) token * tensor->nb[1];
+    if (tensor->type == GGML_TYPE_F32) {
+        memcpy(out, row, tensor->ne[0] * sizeof(float));
+    } else {
+        ggml_internal_get_type_traits(tensor->type).to_float(row, out, tensor->ne[0]);
+    }
+    return true;
+}
+
 int LlamaAdapter::getVocabSize() const {
     // assert(modelVocabSize >= sentencepieceVocabSize)
     
@@ -56,6 +72,7 @@ LanguageModel *LlamaAdapter::createLanguageModel(const std::string &modelPath) {
 
     llama_context_params ctx_params = llama_context_default_params();
     ctx_params.n_ctx = LLAMA_CONTEXT_SIZE;
+    ctx_params.n_batch = LLAMA_BATCH_SIZE;
     ctx_params.n_threads = 1;
     ctx_params.n_threads_batch = 1;
 
@@ -89,33 +106,24 @@ LanguageModel *LlamaAdapter::createLanguageModel(const std::string &modelPath) {
         return nullptr;
     }
 
-    adapter->batch = llama_batch_init(LLAMA_CONTEXT_SIZE, 0, 1);
-
-    if(adapter->metadata.HasFeature(FEATURE_EMBED_MIXING)) {
-        adapter->embeddings.resize(llama_n_embd(adapter->model) * llama_n_vocab(adapter->model));
-
-        auto tensor = llama_get_model_tensor(adapter->model, "token_embd.weight");
-        ASSERT(tensor);
-
-        if (tensor->type != GGML_TYPE_F32) {
-            ggml_internal_get_type_traits(tensor->type).to_float(tensor->data,
-                                                                 adapter->embeddings.data(),
-                                                                 adapter->embeddings.size());
-        } else {
-            ASSERT((tensor->ne[0] * tensor->ne[1]) == adapter->embeddings.size());
-            memcpy(adapter->embeddings.data(), tensor->data,
-                   adapter->embeddings.size() * sizeof(float));
-        }
-    }
+    adapter->batch = llama_batch_init(LLAMA_BATCH_SIZE, 0, 1);
 
     if(adapter->metadata.HasFeature(FEATURE_ENCODER)) {
-        adapter->encoder_weight.resize(llama_n_embd(adapter->model) * 2);
-        adapter->encoder_bias.resize(llama_n_embd(adapter->model));
+        const size_t n_embd = llama_n_embd(adapter->model);
+        adapter->encoder_weight.resize(n_embd * 2);
+        adapter->encoder_bias.resize(n_embd);
 
-        for(int i = 0; i < llama_n_embd(adapter->model); i++) {
-            adapter->encoder_weight[i*2]     = adapter->embeddings.data()[FEATURE_ENCODER_W_X_ID * llama_n_embd(adapter->model) + i];
-            adapter->encoder_weight[i*2 + 1] = adapter->embeddings.data()[FEATURE_ENCODER_W_Y_ID * llama_n_embd(adapter->model) + i];
-            adapter->encoder_bias[i]         = adapter->embeddings.data()[FEATURE_ENCODER_B_ID   * llama_n_embd(adapter->model) + i];
+        // Dequantize only the three embedding rows we need instead of keeping a full f32 copy
+        // of the token embedding matrix (n_vocab * n_embd floats, ~29 MB for the bundled model).
+        std::vector<float> row_x(n_embd), row_y(n_embd), row_b(n_embd);
+        adapter->getTokenEmbedding(FEATURE_ENCODER_W_X_ID, row_x.data());
+        adapter->getTokenEmbedding(FEATURE_ENCODER_W_Y_ID, row_y.data());
+        adapter->getTokenEmbedding(FEATURE_ENCODER_B_ID, row_b.data());
+
+        for (size_t i = 0; i < n_embd; i++) {
+            adapter->encoder_weight[i*2]     = row_x[i];
+            adapter->encoder_weight[i*2 + 1] = row_y[i];
+            adapter->encoder_bias[i]         = row_b[i];
         }
     }
 
