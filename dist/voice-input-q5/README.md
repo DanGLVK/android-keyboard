@@ -49,5 +49,10 @@ The app stores a voice-input model per language, so the same file can be
 selected for German, French, Spanish, etc. The model then receives that
 language as a hint, which is how the app normally runs.
 
+In current builds identical model files are stored once by content hash, so
+importing this same multilingual file for several languages does not multiply
+its 167 MiB on disk. Deleting a language only removes the file once no other
+language uses it.
+
 Keep the original Q8_0 files if you want to compare or revert. These are
 community re-quantizations, not official FUTO release artifacts.

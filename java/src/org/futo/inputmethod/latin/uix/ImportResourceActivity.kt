@@ -40,6 +40,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -591,15 +592,71 @@ object ResourceHelper {
     fun deleteResourceForLanguage(context: Context, kind: FileKind, locale: Locale) {
         val setting = kind.preferenceKeyFor(locale.toString())
         val value = runBlocking { context.getSetting(setting, "") }
-        if(value.isNotBlank()) {
-            val file = File(context.getExternalFilesDir(null), value)
-            file.delete()
+
+        runBlocking {
+            context.setSetting(kind.preferenceKeyFor(locale.toString()), "")
+            context.setSetting(kind.namePreferenceKeyFor(locale.toString()), "")
+
+            if (value.isNotBlank()) {
+                // Voice models are content-addressed and may be shared by several
+                // locales. Only delete the file once no other locale references it.
+                val stillReferenced = kind == FileKind.VoiceInput &&
+                        context.isVoiceModelFileReferenced(value, exceptKeyName = setting.name)
+                if (!stillReferenced) {
+                    File(context.getExternalFilesDir(null), value).delete()
+                }
+            }
         }
 
-        runBlocking { context.setSetting(kind.preferenceKeyFor(locale.toString()), "") }
-        runBlocking { context.setSetting(kind.namePreferenceKeyFor(locale.toString()), "") }
-
         GlobalIMEMessage.tryEmit(IMEMessage.ReloadResources)
+    }
+}
+
+private fun ByteArray.toHex(): String =
+    joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+private suspend fun Context.isVoiceModelFileReferenced(
+    fileName: String,
+    exceptKeyName: String? = null
+): Boolean {
+    val preferences = dataStore.data.first()
+    return preferences.asMap().entries.any { (key, value) ->
+        key.name.startsWith("resource_${FileKind.VoiceInput.name}_") &&
+                value == fileName &&
+                key.name != exceptKeyName
+    }
+}
+
+private fun Context.importContentAddressedVoiceModel(directory: File, uri: Uri): String {
+    val temporary = File.createTempFile("voiceinput_import_", ".tmp", directory)
+    val digest = MessageDigest.getInstance("SHA-256")
+
+    try {
+        contentResolver.openInputStream(uri)!!.use { input ->
+            temporary.outputStream().use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    digest.update(buffer, 0, read)
+                    output.write(buffer, 0, read)
+                }
+            }
+        }
+
+        val fileName = "voiceinput_${digest.digest().toHex()}.bin"
+        val target = File(directory, fileName)
+        if (target.exists()) {
+            temporary.delete()
+        } else if (!temporary.renameTo(target)) {
+            temporary.copyTo(target, overwrite = true)
+            temporary.delete()
+        }
+
+        return fileName
+    } catch (e: Exception) {
+        temporary.delete()
+        throw e
     }
 }
 
@@ -736,28 +793,47 @@ class ImportResourceActivity : ComponentActivity() {
                     val language = locale.split("_").first()
                     ModelPaths.updateModelOption(applicationContext, language, outputFile)
                 } else {
-                    // 1. Copy file
-                    val contentResolver = applicationContext.contentResolver
-                    contentResolver.openInputStream(uri!!)!!.use { inputStream ->
-                        val outputFile =
-                            File(applicationContext.getExternalFilesDir(null), outputFileName)
-                        if(outputFile.exists()) { outputFile.delete() }
+                    val directory = applicationContext.getExternalFilesDir(null)
+                        ?: return@withContext
+                    val settingKey = fileKind.kind.preferenceKeyFor(locale)
+                    val previousFileName = applicationContext.getSetting(settingKey, "")
 
-                        outputFile.outputStream().use { outputStream ->
-                            inputStream.copyTo(outputStream, 1024)
+                    val importedFileName = if (fileKind.kind == FileKind.VoiceInput) {
+                        // 1. Copy file, named by its content hash so identical
+                        // models imported for several locales share one file.
+                        applicationContext.importContentAddressedVoiceModel(directory, uri!!)
+                    } else {
+                        val contentResolver = applicationContext.contentResolver
+                        contentResolver.openInputStream(uri!!)!!.use { inputStream ->
+                            val outputFile = File(directory, outputFileName)
+                            if(outputFile.exists()) { outputFile.delete() }
+
+                            outputFile.outputStream().use { outputStream ->
+                                inputStream.copyTo(outputStream, 1024)
+                            }
                         }
+                        outputFileName
                     }
 
                     // 2. Update reference
-                    applicationContext.setSetting(
-                        fileKind.kind.preferenceKeyFor(locale),
-                        outputFileName
-                    )
+                    applicationContext.setSetting(settingKey, importedFileName)
                     fileKind.name?.let {
                         applicationContext.setSetting(
                             fileKind.kind.namePreferenceKeyFor(locale),
                             it
                         )
+                    }
+
+                    // 3. Drop the previous file if this locale was the last user
+                    if (fileKind.kind == FileKind.VoiceInput &&
+                        previousFileName.isNotBlank() &&
+                        previousFileName != importedFileName &&
+                        !applicationContext.isVoiceModelFileReferenced(
+                            previousFileName,
+                            exceptKeyName = settingKey.name
+                        )
+                    ) {
+                        File(directory, previousFileName).delete()
                     }
                 }
             }
