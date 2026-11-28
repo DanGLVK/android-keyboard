@@ -599,8 +599,11 @@
     <string name="voice_input_settings_autostop_vad_subtitle">Automatically stop when silence is detected. You may need to manually stop regardless if there\'s too much background noise.</string>
     <string name="voice_input_settings_animate_bubble">Animations</string>
     <string name="voice_input_settings_animate_bubble_subtitle">Display a bubble that reacts to speech</string>
-    <string name="voice_input_settings_always_beam3">Fast decoding</string>
-    <string name="voice_input_settings_always_beam3_subtitle">Always use beam search width 3, including for multilingual. This slightly sacrifices multilingual accuracy for a substantial performance improvement.</string>
+    <string name="voice_input_settings_decoding_speed">Decoding speed</string>
+    <string name="voice_input_settings_decoding_speed_subtitle">Fast uses beam 3 for all languages. Fastest also trims the audio context and uses greedy decoding; it is faster but less accurate, especially for short or isolated words.</string>
+    <string name="voice_input_settings_decoding_speed_balanced">Balanced</string>
+    <string name="voice_input_settings_decoding_speed_fast">Fast</string>
+    <string name="voice_input_settings_decoding_speed_fastest">Fastest</string>
     <string name="voice_input_settings_change_models">Models</string>
     <string name="voice_input_settings_change_models_subtitle">To change the models, visit Languages &amp; Models menu</string>
 

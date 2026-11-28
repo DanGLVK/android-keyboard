@@ -42,8 +42,10 @@ import org.futo.inputmethod.latin.uix.ResourceHelper
 import org.futo.inputmethod.latin.uix.USE_PERSONAL_DICT
 import org.futo.inputmethod.latin.uix.USE_VAD_AUTOSTOP
 import org.futo.inputmethod.latin.uix.VERBOSE_PROGRESS
+import org.futo.inputmethod.latin.uix.VOICE_DECODING_SPEED
 import org.futo.inputmethod.latin.uix.getSetting
 import org.futo.inputmethod.latin.uix.setSetting
+import org.futo.inputmethod.latin.uix.setSettingBlocking
 import org.futo.inputmethod.latin.uix.settings.SettingsActivity
 import org.futo.inputmethod.latin.uix.utils.ModelOutputSanitizer
 import org.futo.inputmethod.latin.xlm.UserDictionaryObserver
@@ -59,6 +61,7 @@ import org.futo.voiceinput.shared.types.ModelLoader
 import org.futo.voiceinput.shared.types.getLanguageFromWhisperString
 import org.futo.voiceinput.shared.ui.MicrophoneDeviceState
 import org.futo.voiceinput.shared.whisper.DecodingConfiguration
+import org.futo.voiceinput.shared.whisper.DecodingSpeed
 import org.futo.voiceinput.shared.whisper.ModelManager
 import org.futo.voiceinput.shared.whisper.MultiModelRunConfiguration
 import java.util.Locale
@@ -131,7 +134,15 @@ private class VoiceInputActionWindow(
         val useVAD = context.getSetting(USE_VAD_AUTOSTOP)
         val usePersonalDict = context.getSetting(USE_PERSONAL_DICT)
         val animateBubble = context.getSetting(ANIMATE_BUBBLE)
-        val alwaysUseBeam3 = context.getSetting(ALWAYS_USE_BEAM3)
+        val speedSetting = context.getSetting(VOICE_DECODING_SPEED)
+        val decodingSpeed = if (speedSetting == 0 && context.getSetting(ALWAYS_USE_BEAM3)) {
+            // Migrate the old "Fast decoding" toggle to the Fast mode.
+            context.setSettingBlocking(VOICE_DECODING_SPEED.key, 1)
+            context.setSettingBlocking(ALWAYS_USE_BEAM3.key, false)
+            DecodingSpeed.Fast
+        } else {
+            DecodingSpeed.values().getOrElse(speedSetting) { DecodingSpeed.Balanced }
+        }
 
         val primaryModel = model
         val languageSpecificModels = mutableMapOf<Language, ModelLoader>()
@@ -156,7 +167,7 @@ private class VoiceInputActionWindow(
                 glossary = glossary,
                 languages = allowedLanguages,
                 suppressSymbols = disallowSymbols,
-                alwaysUseBeam3 = alwaysUseBeam3
+                speed = decodingSpeed
             ),
             recordingConfiguration = RecordingSettings(
                 preferBluetoothMic = useBluetoothAudio,

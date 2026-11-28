@@ -57,7 +57,7 @@ static jlong WhisperGGML_openFromBuffer(JNIEnv *env, jclass clazz, jobject buffe
     return reinterpret_cast<jlong>(state);
 }
 
-static jstring WhisperGGML_infer(JNIEnv *env, jobject instance, jlong handle, jfloatArray samples_array, jstring prompt, jobjectArray languages, jobjectArray bail_languages, jint decoding_mode, jboolean suppress_non_speech_tokens) {
+static jstring WhisperGGML_infer(JNIEnv *env, jobject instance, jlong handle, jfloatArray samples_array, jstring prompt, jobjectArray languages, jobjectArray bail_languages, jint decoding_mode, jboolean trims_audio_context, jboolean suppress_non_speech_tokens) {
     AKLOGI("Attempting to infer model...");
 
     auto *state = reinterpret_cast<WhisperModelState *>(handle);
@@ -103,7 +103,9 @@ static jstring WhisperGGML_infer(JNIEnv *env, jobject instance, jlong handle, jf
     wparams.max_tokens = 256;
     wparams.n_threads = (int)num_procs;
 
-    wparams.audio_ctx = std::max(160, std::min(1500, (int)ceil((double)num_samples / (double)(320.0)) + 32));
+    const int min_audio_ctx = (trims_audio_context == JNI_TRUE) ? 112 : 160;
+    const int audio_ctx_pad = (trims_audio_context == JNI_TRUE) ? 8 : 32;
+    wparams.audio_ctx = std::max(min_audio_ctx, std::min(1500, (int)ceil((double)num_samples / (double)(320.0)) + audio_ctx_pad));
     wparams.temperature_inc = 0.0f;
 
     // Replicates old tflite behavior
@@ -268,7 +270,7 @@ static const JNINativeMethod sMethods[] = {
         },
         {
                 const_cast<char *>("inferNative"),
-                const_cast<char *>("(J[FLjava/lang/String;[Ljava/lang/String;[Ljava/lang/String;IZ)Ljava/lang/String;"),
+                const_cast<char *>("(J[FLjava/lang/String;[Ljava/lang/String;[Ljava/lang/String;IZZ)Ljava/lang/String;"),
                 reinterpret_cast<void *>(WhisperGGML_infer)
         },
         {

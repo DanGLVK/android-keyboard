@@ -8,7 +8,6 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.getSystemService
 import org.futo.inputmethod.latin.R
-import org.futo.inputmethod.latin.uix.ALWAYS_USE_BEAM3
 import org.futo.inputmethod.latin.uix.ANIMATE_BUBBLE
 import org.futo.inputmethod.latin.uix.AUDIO_FOCUS
 import org.futo.inputmethod.latin.uix.CAN_EXPAND_SPACE
@@ -19,6 +18,7 @@ import org.futo.inputmethod.latin.uix.SYSTEM_VOICE_INPUT_PACKAGE
 import org.futo.inputmethod.latin.uix.USE_PERSONAL_DICT
 import org.futo.inputmethod.latin.uix.USE_SYSTEM_VOICE_INPUT
 import org.futo.inputmethod.latin.uix.USE_VAD_AUTOSTOP
+import org.futo.inputmethod.latin.uix.VOICE_DECODING_SPEED
 import org.futo.inputmethod.latin.uix.settings.DropDownPickerSettingItem
 import org.futo.inputmethod.latin.uix.settings.NavigationItemStyle
 import org.futo.inputmethod.latin.uix.settings.Tip
@@ -173,11 +173,26 @@ val VoiceInputMenu = UserSettingsMenu(
             setting = ANIMATE_BUBBLE
         ).copy(visibilityCheck = visibilityCheckNotSystemVoiceInput),
 
-        userSettingToggleDataStore(
-            title = R.string.voice_input_settings_always_beam3,
-            subtitle = R.string.voice_input_settings_always_beam3_subtitle,
-            setting = ALWAYS_USE_BEAM3
-        ).copy(visibilityCheck = visibilityCheckNotSystemVoiceInput),
+        UserSetting(
+            name = R.string.voice_input_settings_decoding_speed,
+            subtitle = R.string.voice_input_settings_decoding_speed_subtitle,
+        ) {
+            val speed = useDataStore(VOICE_DECODING_SPEED)
+            val options = listOf(0, 1, 2)
+            val labels = mapOf(
+                0 to stringResource(R.string.voice_input_settings_decoding_speed_balanced),
+                1 to stringResource(R.string.voice_input_settings_decoding_speed_fast),
+                2 to stringResource(R.string.voice_input_settings_decoding_speed_fastest),
+            )
+
+            DropDownPickerSettingItem(
+                label = stringResource(R.string.voice_input_settings_decoding_speed),
+                options = options,
+                selection = speed.value,
+                onSet = { speed.setValue(it) },
+                getDisplayName = { labels[it] ?: "?" },
+            )
+        }.copy(visibilityCheck = visibilityCheckNotSystemVoiceInput),
 
         userSettingNavigationItem(
             title = R.string.voice_input_settings_change_models,

@@ -78,3 +78,10 @@ val ALWAYS_USE_BEAM3 = SettingsKey(
     key = booleanPreferencesKey("always_use_beam3"),
     default = false
 )
+
+// 0 = Balanced, 1 = Fast, 2 = Fastest. ALWAYS_USE_BEAM3 is read once for
+// migration; new installs only use VOICE_DECODING_SPEED.
+val VOICE_DECODING_SPEED = SettingsKey(
+    key = intPreferencesKey("voice_decoding_speed"),
+    default = 0
+)

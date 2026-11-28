@@ -49,6 +49,7 @@ class WhisperGGML(
         languages: Array<String>,
         bailLanguages: Array<String>,
         decodingMode: DecodingMode,
+        trimsAudioContext: Boolean = false,
         suppressNonSpeechTokens: Boolean,
         partialResultCallback: (String) -> Unit
     ): String = withContext(inferenceContext) {
@@ -57,7 +58,7 @@ class WhisperGGML(
         }
         this@WhisperGGML.partialResultCallback = partialResultCallback
 
-        val result = inferNative(handle, samples, prompt, languages, bailLanguages, decodingMode.value, suppressNonSpeechTokens).trim()
+        val result = inferNative(handle, samples, prompt, languages, bailLanguages, decodingMode.value, trimsAudioContext, suppressNonSpeechTokens).trim()
 
         if(result.contains("<>CANCELLED<>")) {
             if(result.contains("flag")) {
@@ -88,7 +89,7 @@ class WhisperGGML(
 
     private external fun openNative(path: String): Long
     private external fun openFromBufferNative(buffer: Buffer): Long
-    private external fun inferNative(handle: Long, samples: FloatArray, prompt: String, languages: Array<String>, bailLanguages: Array<String>, decodingMode: Int, suppressNonSpeechTokens: Boolean): String
+    private external fun inferNative(handle: Long, samples: FloatArray, prompt: String, languages: Array<String>, bailLanguages: Array<String>, decodingMode: Int, trimsAudioContext: Boolean, suppressNonSpeechTokens: Boolean): String
     private external fun cancelNative(handle: Long)
     private external fun closeNative(handle: Long)
 }
