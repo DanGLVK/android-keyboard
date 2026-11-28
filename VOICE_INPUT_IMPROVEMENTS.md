@@ -236,6 +236,10 @@ risk of breaking native registration.
   arm64 phones but not for ARMv8.0 devices. A generic release would need
   `getauxval(AT_HWCAP) & HWCAP_ASIMDDP` plus function multiversioning or two
   native libraries.
+- **GPU/Hexagon.** Tried on the Adreno 618 test phone: Vulkan is blocked by
+  missing 16-bit storage and OpenCL segfaults during model load (v1.7.6 and
+  current upstream, any quant type). This needs a different driver/device and
+  a harness-first comparison; CPU remains the shipped path.
 
 ## 8. Bottom line
 

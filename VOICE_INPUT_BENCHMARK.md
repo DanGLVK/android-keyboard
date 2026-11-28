@@ -186,6 +186,27 @@ Q5_K is a memory choice: on the x86 host it was 5–11% slower than Q8_0. The
 import instructions (including the per-language import needed for the
 multilingual file) are in `dist/voice-input-q5/README.md`.
 
+## GPU backends (experiment, not enabled)
+
+Test device: Snapdragon 730 / Adreno 618, Android 16, OpenCL 2.0,
+Vulkan 1.1 (`android.hardware.vulkan.version=4198400`).
+
+| backend | result |
+|---|---|
+| Vulkan | ggml-vulkan enumerates `Adreno 618`, but the driver reports `fp16: 0` (no 16-bit storage). whisper.cpp requires it and aborts with `Unsupported device`. |
+| OpenCL (v1.7.6) | Device enumerates, fp16 is available, and the Q5_K kernels exist, but `whisper_init_state` segfaults after the conv buffer is created. Reproduced with Q5_K and Q8_0, Adreno kernels on/off, and OpenCL 2.0/3.0 targets. |
+| OpenCL (upstream HEAD, 2026-11) | Same segfault during model load with Q5_K, Q8_0, and a 75 MB tiny f16 model, so it is not model-size or quant-type specific. |
+
+The OpenCL failure happens before inference (model upload/scheduler setup), so
+it is a driver/backend incompatibility rather than a slow-path result. No GPU
+backend is compiled into the app; `whisper_context_params.use_gpu` stays
+`false`. The CPU v1.7.6 backend remains the shipped path.
+
+Reproduction used a standalone arm64 harness linked with either
+`libggml-vulkan.a` or `libggml-opencl.a`, `use_gpu=true`, and the same Q5_K
+model. OpenCL needs the device's public `/vendor/lib64/libOpenCL.so`; Vulkan
+needs a Vulkan 1.2 driver with 16-bit storage.
+
 ## Rejected experiments
 
 | experiment | result |
