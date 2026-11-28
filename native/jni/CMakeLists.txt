@@ -25,6 +25,11 @@ set(CMAKE_CXX_FLAGS_RELEASE         "-O3 -DNDEBUG")
 set(CMAKE_C_FLAGS_RELWITHDEBINFO    "-O3 -DNDEBUG")
 set(CMAKE_CXX_FLAGS_RELWITHDEBINFO  "-O3 -DNDEBUG")
 
+# Thin LTO only for the shipped release configuration; debug builds link much
+# faster without it.
+add_compile_options($<$<CONFIG:RelWithDebInfo>:-flto=thin>)
+add_link_options($<$<CONFIG:RelWithDebInfo>:-flto=thin>)
+
 if(EXT_BUILD)
     set(CMAKE_C_FLAGS_DEBUG   "-O0 -ggdb")
     set(CMAKE_CXX_FLAGS_DEBUG "-O0 -ggdb")
@@ -60,7 +65,7 @@ endif()
 # as Cortex-A53/A72/A73 do not and would fault in voice input. This build is
 # arm64-only, so leave the other ABIs generic.
 if(${ANDROID_ABI} STREQUAL "arm64-v8a")
-    add_compile_options(-march=armv8.2-a+dotprod)
+    add_compile_options(-march=armv8.2-a+dotprod -mtune=cortex-a76)
 endif()
 
 # ------------------------------------------------------------------
