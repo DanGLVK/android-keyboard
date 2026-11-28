@@ -73,3 +73,8 @@ val ANIMATE_BUBBLE = SettingsKey(
     key = booleanPreferencesKey("animate_bubble"),
     default = true
 )
+
+val ALWAYS_USE_BEAM3 = SettingsKey(
+    key = booleanPreferencesKey("always_use_beam3"),
+    default = false
+)

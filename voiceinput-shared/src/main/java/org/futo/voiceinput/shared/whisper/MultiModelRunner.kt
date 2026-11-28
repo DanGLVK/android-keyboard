@@ -23,10 +23,11 @@ data class MultiModelRunConfiguration(
 // Benchmarked on 97 LibriSpeech utterances + 125 TTS utterances: for English,
 // beam 3 produced the same WER as beam 5 (3.77% vs 3.77% on LibriSpeech and
 // 2.73% vs 2.73% on TTS) while using 16-22% less CPU time.  On 72 FLEURS
-// multilingual utterances beam 3 was 0.37 pp worse, so keep beam 5 outside
-// English.  Keep this policy in one place so the fallback model matches.
-private fun decodingModeFor(languages: Set<Language>): DecodingMode =
-    if (languages.isNotEmpty() && languages.all { it == Language.English }) {
+// multilingual utterances beam 3 was 0.37 pp worse, so by default keep beam 5
+// outside English.  The user can opt in to beam 3 everywhere from voice input
+// settings.  Keep this policy in one place so the fallback model matches.
+private fun decodingModeFor(languages: Set<Language>, alwaysUseBeam3: Boolean): DecodingMode =
+    if (alwaysUseBeam3 || (languages.isNotEmpty() && languages.all { it == Language.English })) {
         DecodingMode.BeamSearch3
     } else {
         DecodingMode.BeamSearch5
@@ -35,7 +36,8 @@ private fun decodingModeFor(languages: Set<Language>): DecodingMode =
 data class DecodingConfiguration(
     val glossary: List<String>,
     val languages: Set<Language>,
-    val suppressSymbols: Boolean
+    val suppressSymbols: Boolean,
+    val alwaysUseBeam3: Boolean = false
 )
 
 class MultiModelRunner(
@@ -85,7 +87,7 @@ class MultiModelRunner(
                 prompt = glossary,
                 languages = allowedLanguages,
                 bailLanguages = bailLanguages,
-                decodingMode = decodingModeFor(decodingConfiguration.languages),
+                decodingMode = decodingModeFor(decodingConfiguration.languages, decodingConfiguration.alwaysUseBeam3),
                 suppressNonSpeechTokens = decodingConfiguration.suppressSymbols,
                 partialResultCallback = {
                     callback.partialResult(it)
@@ -103,7 +105,7 @@ class MultiModelRunner(
                 prompt = glossary,
                 languages = arrayOf(e.language),
                 bailLanguages = arrayOf(),
-                decodingMode = if (e.language == "en") DecodingMode.BeamSearch3 else DecodingMode.BeamSearch5,
+                decodingMode = if (decodingConfiguration.alwaysUseBeam3 || e.language == "en") DecodingMode.BeamSearch3 else DecodingMode.BeamSearch5,
                 suppressNonSpeechTokens = decodingConfiguration.suppressSymbols,
                 partialResultCallback = {
                     callback.partialResult(it)
