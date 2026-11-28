@@ -187,6 +187,7 @@ val VoiceInputMenu = UserSettingsMenu(
 
             DropDownPickerSettingItem(
                 label = stringResource(R.string.voice_input_settings_decoding_speed),
+                subtitle = stringResource(R.string.voice_input_settings_decoding_speed_subtitle),
                 options = options,
                 selection = speed.value,
                 onSet = { speed.setValue(it) },
