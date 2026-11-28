@@ -63,6 +63,15 @@ multilingual cost is small but real (+0.37 pp on FLEURS); enabling it gives
 non-English users the same 16–22% CPU reduction at that cost. The setting is
 translated for Brazilian Portuguese (`translations/core/values-pt-rBR`).
 
+**ARM build tuning (applied):** arm64 builds now compile with
+`-march=armv8.2-a+dotprod`, which activates the existing `SDOT`/`UDOT`
+branches in `ggml-quants.c`. Phones from ~2018 onward (Cortex-A75/A55 and
+newer) support it; the arm64 APK therefore requires ARMv8.2 for voice input
+and will fault on ARMv8.0-only devices such as Cortex-A53/A72/A73. Release
+builds also now use `-O3`: AGP builds release as `RelWithDebInfo`, so the old
+`CMAKE_C_FLAGS_RELEASE` line was ignored and the APK was actually compiled at
+`-O2`.
+
 ## 3. Q5_K model files (selected, shipped separately)
 
 Q5_K is the chosen compact model: **167 MiB per model, ~85 MB lower peak RSS**
@@ -139,7 +148,18 @@ risk of breaking native registration.
 - Absolute RTF is from a 4-core x86 host; relative beam/context differences
   carry over, but phone/ARM timings should be re-measured if latency is critical.
 
-## 7. Bottom line
+## 7. Future work (not applied)
+
+- **Thread count on big.LITTLE.** The JNI wrapper passes every online CPU to
+  Whisper. On a 2-big + 6-little SoC (e.g. Snapdragon 730) that can be slower
+  than 2–4 threads because the little cores become stragglers. Needs an
+  on-device A/B first; the harness already exposes `--threads 2/4/6/8`.
+- **Runtime CPU-feature dispatch.** The `+dotprod` build is safe for modern
+  arm64 phones but not for ARMv8.0 devices. A generic release would need
+  `getauxval(AT_HWCAP) & HWCAP_ASIMDDP` plus function multiversioning or two
+  native libraries.
+
+## 8. Bottom line
 
 - **Applied:** idle unload/memory work; English beam 3 with an opt-in
   **Fast decoding** toggle for beam 3 in all languages; `.unstable` package build.

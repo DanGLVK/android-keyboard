@@ -17,9 +17,13 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_ANDROID_STL_TYPE c++_static)
 
-# We always use optimization because GGML would otherwise run at an unusable speed
-set(CMAKE_C_FLAGS_RELEASE   "-O3 -DNDEBUG")
-set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG")
+# We always use optimization because GGML would otherwise run at an unusable speed.
+# AGP builds release as RelWithDebInfo, so the RELEASE flags alone never apply
+# to the shipped APK; keep both in sync.
+set(CMAKE_C_FLAGS_RELEASE           "-O3 -DNDEBUG")
+set(CMAKE_CXX_FLAGS_RELEASE         "-O3 -DNDEBUG")
+set(CMAKE_C_FLAGS_RELWITHDEBINFO    "-O3 -DNDEBUG")
+set(CMAKE_CXX_FLAGS_RELWITHDEBINFO  "-O3 -DNDEBUG")
 
 if(EXT_BUILD)
     set(CMAKE_C_FLAGS_DEBUG   "-O0 -ggdb")
@@ -49,6 +53,14 @@ endif()
 # Enable NEON unconditionally (same as LOCAL_ARM_NEON := true)
 if(${ANDROID_ABI} MATCHES "armeabi-v7a")
     add_compile_options(-mfpu=neon)
+endif()
+
+# Enable the ARMv8.2 dot-product kernels in ggml (SDOT/UDOT). Phones from
+# ~2018 onward (Cortex-A75/A55 and newer) support this; ARMv8.0 devices such
+# as Cortex-A53/A72/A73 do not and would fault in voice input. This build is
+# arm64-only, so leave the other ABIs generic.
+if(${ANDROID_ABI} STREQUAL "arm64-v8a")
+    add_compile_options(-march=armv8.2-a+dotprod)
 endif()
 
 # ------------------------------------------------------------------
