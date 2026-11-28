@@ -3,6 +3,8 @@
 
 set(LATIN_IME_JNI_INCLUDE
         ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/whisper/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/whisper/ggml/include
         ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 set(LATIN_IME_JNI_SRC_FILES
@@ -27,6 +29,9 @@ set(LATIN_IME_CORE_INCLUDE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/third_party/darts_clone
         ${CMAKE_CURRENT_SOURCE_DIR}/src/third_party/absl)
 
+# Whisper lives in native/jni/whisper/ and is built as libjni_whisper.so.
+# The whisper.cpp/h copy in src/ggml is kept only for the legacy benchmark
+# target in tools/voice-input-harness.
 set(LATIN_IME_CORE_SRC_FILES
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ggml/context.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ggml/ggml.c
@@ -34,7 +39,6 @@ set(LATIN_IME_CORE_SRC_FILES
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ggml/ggml-quants.c
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ggml/ggml-backend.c
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ggml/llama.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/ggml/whisper.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ggml/finetune.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ggml/train.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ggml/common.cpp

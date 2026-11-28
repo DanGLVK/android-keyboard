@@ -93,6 +93,76 @@ elseif(FLAG_DBG)
 endif()
 
 # ------------------------------------------------------------------
+# Shared library: libjni_whisper.so (upstream whisper.cpp + ggml CPU)
+#
+# Kept separate from libjni_latinime.so because the keyboard's transformer
+# language model still links the older ggml API. The whisper library exports
+# only whisper_* symbols; its ggml_* symbols are hidden, so the two ggml
+# implementations can coexist in the same process.
+# ------------------------------------------------------------------
+set(WHISPER_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/whisper)
+set(WHISPER_GGML ${WHISPER_ROOT}/ggml)
+
+set(WHISPER_CPU_SOURCES
+        ${WHISPER_GGML}/src/ggml-cpu/ggml-cpu.c
+        ${WHISPER_GGML}/src/ggml-cpu/ggml-cpu.cpp
+        ${WHISPER_GGML}/src/ggml-cpu/repack.cpp
+        ${WHISPER_GGML}/src/ggml-cpu/quants.c
+        ${WHISPER_GGML}/src/ggml-cpu/traits.cpp
+        ${WHISPER_GGML}/src/ggml-cpu/binary-ops.cpp
+        ${WHISPER_GGML}/src/ggml-cpu/unary-ops.cpp
+        ${WHISPER_GGML}/src/ggml-cpu/vec.cpp
+        ${WHISPER_GGML}/src/ggml-cpu/ops.cpp)
+
+if(${ANDROID_ABI} MATCHES "arm")
+    list(APPEND WHISPER_CPU_SOURCES
+            ${WHISPER_GGML}/src/ggml-cpu/arch/arm/quants.c
+            ${WHISPER_GGML}/src/ggml-cpu/arch/arm/repack.cpp
+            ${WHISPER_GGML}/src/ggml-cpu/arch/arm/cpu-feats.cpp)
+elseif(${ANDROID_ABI} MATCHES "x86")
+    list(APPEND WHISPER_CPU_SOURCES
+            ${WHISPER_GGML}/src/ggml-cpu/arch/x86/quants.c
+            ${WHISPER_GGML}/src/ggml-cpu/arch/x86/repack.cpp
+            ${WHISPER_GGML}/src/ggml-cpu/arch/x86/cpu-feats.cpp)
+endif()
+
+add_library(jni_whisper SHARED
+        ${WHISPER_ROOT}/src/whisper.cpp
+        ${WHISPER_GGML}/src/ggml.c
+        ${WHISPER_GGML}/src/ggml.cpp
+        ${WHISPER_GGML}/src/ggml-alloc.c
+        ${WHISPER_GGML}/src/ggml-backend.cpp
+        ${WHISPER_GGML}/src/ggml-backend-reg.cpp
+        ${WHISPER_GGML}/src/ggml-opt.cpp
+        ${WHISPER_GGML}/src/ggml-threading.cpp
+        ${WHISPER_GGML}/src/ggml-quants.c
+        ${WHISPER_GGML}/src/gguf.cpp
+        ${WHISPER_CPU_SOURCES})
+
+target_include_directories(jni_whisper PRIVATE
+        ${WHISPER_ROOT}/include
+        ${WHISPER_GGML}/include
+        ${WHISPER_GGML}/src
+        ${WHISPER_GGML}/src/ggml-cpu)
+
+target_compile_definitions(jni_whisper PRIVATE
+        WHISPER_SHARED
+        GGML_USE_CPU
+        GGML_USE_CPU_REPACK
+        GGML_SCHED_MAX_COPIES=4
+        HAVE_PTHREAD)
+
+# Keep every whisper/ggml symbol except the public whisper_* API private so
+# this library cannot interpose the older ggml symbols in libjni_latinime.so.
+set_target_properties(jni_whisper PROPERTIES
+        C_VISIBILITY_PRESET hidden
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON)
+
+target_link_options(jni_whisper PRIVATE -Wl,-Bsymbolic-functions)
+target_link_libraries(jni_whisper PRIVATE log m dl)
+
+# ------------------------------------------------------------------
 # Shared library: libjni_latinime.so
 # ------------------------------------------------------------------
 if(NOT EXT_BUILD)
@@ -102,6 +172,7 @@ if(NOT EXT_BUILD)
 
     target_link_libraries(jni_latinime
             jni_latinime_common_static
+            jni_whisper
             log
             dl)
 endif()

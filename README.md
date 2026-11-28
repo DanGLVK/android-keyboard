@@ -15,6 +15,11 @@ Waydroid and a phone.
   embedding copy; swipe, emoji and clipboard caches released when idle.
 - **Faster voice input:** beam 3 for English by default; arm64 builds use
   ARMv8.2 dot-product kernels, `-O3`, thin LTO and `-mtune=cortex-a76`.
+- **Upgraded Whisper backend:** whisper.cpp/ggml **v1.7.6** on CPU, in a
+  separate `libjni_whisper.so` so the transformer LM keeps its existing ggml.
+  Short dictation is ~26% faster and 30 s audio ~27% faster; peak memory is
+  unchanged for short clips and higher for long ones (table below). GPU and
+  Hexagon are **not** enabled.
 - **New setting — Decoding speed:** *Balanced* (beam 3 for English, beam 5
   otherwise), *Fast* (beam 3 everywhere) and *Fastest* (greedy + trimmed audio
   context; Brazilian Portuguese label: *Extra Rápido*).
@@ -47,6 +52,13 @@ Waydroid and a phone.
   newer cores.
 - **Thin LTO and `-mtune=cortex-a76`:** link-time optimization across translation
   units plus scheduling tuned for the phone's big cores.
+- **Newer ggml CPU backend:** v1.7.6's `ggml-cpu` scales the encoder across all
+  cores and uses a newer quantized-matmul scheduler. The library hides its
+  internal `ggml_*` symbols, so it can coexist with the older ggml used by the
+  language model.
+- **Lazy KV-cache init:** the self/cross-attention caches are no longer zeroed
+  on allocation; pages are written before they are read, saving ~65 MB of
+  resident memory at model load.
 - **Content-addressed imports:** a model is named by its SHA-256, so importing
   the same file for several languages reuses one file on disk.
 
@@ -69,6 +81,20 @@ Latency on a Snapdragon 730 (2× Cortex-A76 + 6× Cortex-A55):
 |---|---|
 | ARMv8.2 dotprod vs generic arm64 | **15–20% faster** (RTF 0.915 → 0.73–0.77) |
 | Thread count | 8 CPUs fastest; 2/4/6 threads 5–11% slower |
+
+Whisper backend on the same Snapdragon 730 (Q5_K, beam 3, 8 threads):
+
+| Test | v1.5.1 (previous) | v1.7.6 (this fork) |
+|---|---:|---:|
+| 6 clips, 28.8 s audio | 0.829 RTF | **0.612 RTF (−26%)** |
+| One 30.6 s mixed recording | 1.876 RTF | **1.361 RTF (−27%)** |
+| Peak RSS, short clips | 279 MB | 281 MB |
+| Peak RSS, 30.6 s recording | 370 MB | 492 MB |
+
+*The higher long-form peak is the full attention matrix in v1.7.6; the previous
+backend always used a flash-attention path. Enabling v1.7.6's CPU flash
+attention lowers memory but makes 30 s audio about twice as slow, so it is not
+enabled.*
 
 Decoding modes (5 FLEURS clips, Q5_K):
 

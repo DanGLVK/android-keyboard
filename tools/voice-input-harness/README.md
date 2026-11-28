@@ -47,7 +47,10 @@ cmake --build build/voice-input-harness/cmake-native -j"$(nproc)"
 
 Binaries:
 
-* `build/voice-input-harness/cmake/voice-input-harness`
+* `build/voice-input-harness/cmake/voice-input-harness` — current backend
+  (`native/jni/whisper`, whisper.cpp v1.7.6 + CPU ggml)
+* `build/voice-input-harness/cmake/voice-input-harness-legacy` — previous
+  backend (`native/jni/src/ggml/whisper.cpp`) for A/B comparisons
 * `build/voice-input-harness/cmake/requantize`
 
 ## Quick run

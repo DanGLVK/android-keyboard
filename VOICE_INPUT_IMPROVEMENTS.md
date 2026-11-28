@@ -108,6 +108,41 @@ That is **15–20% faster** (paired per-clip bootstrap on the repeat run:
 
 Using all CPUs is correct on this SoC; fewer threads is 5–11% slower.
 
+### Whisper backend upgrade (applied)
+
+The app shipped whisper.cpp/ggml from November 2023 (`v1.5.1` era) with FUTO
+patches. Upstream v1.7.6 replaces the CPU backend with `ggml-cpu`, and that
+backend scales the encoder across cores where the old one got slower above two
+threads. On the Snapdragon 730:
+
+| Test (Q5_K, beam 3, 8 threads) | v1.5.1 | v1.7.6 | Delta |
+|---|---:|---:|---:|
+| 6 clips, 28.8 s audio | 0.829 RTF | **0.612 RTF** | **−26%** |
+| One 30.6 s mixed recording | 1.876 RTF | **1.361 RTF** | **−27%** |
+| Peak RSS, short clips | 279 MB | 281 MB | +2 MB |
+| Peak RSS, 30.6 s recording | 370 MB | 492 MB | +122 MB |
+| Model load RSS | 200 MB | 187 MB | −13 MB |
+
+The long-form peak grows because v1.7.6 uses the full attention matrix while
+the old backend always used a flash-attention path. Enabling v1.7.6's CPU flash
+attention drops the 30 s peak to ~325 MB but makes 30 s audio about 2.1× slower
+(RTF 2.88), so it is not enabled.
+
+Integration details:
+
+- The transformer language model still uses the older ggml API, so whisper is
+  built as a separate `libjni_whisper.so`. Its `ggml_*` symbols are hidden and
+  `libjni_latinime.so` links it as a dependency; the JNI wrapper is unchanged
+  apart from `suppress_nst` and context defaults.
+- The encoder graph is given the full CPU count; decoding stays single-threaded
+  because the partial-text callback must run on the JNI thread.
+- The KV caches are no longer zeroed at allocation. Pages are written before
+  they are read, which removes ~65 MB of resident memory at load.
+- FUTO behavior was ported: language allow-list for auto-detection, partial-text
+  callback, timestamp `BEG` token, reuse of the auto-detect encoder pass, the
+  repetition guard, and keeping `@` out of the non-speech suppression list.
+- GPU and Hexagon are **not** enabled; only the CPU backend is built.
+
 ## 3. Q5_K model files (selected, shipped separately)
 
 Q5_K is the chosen compact model: **167 MiB per model, ~85 MB lower peak RSS**

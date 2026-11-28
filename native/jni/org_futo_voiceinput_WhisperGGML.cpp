@@ -3,7 +3,7 @@
 #include <map>
 #include <jni.h>
 #include <bits/sysconf.h>
-#include "ggml/whisper.h"
+#include "whisper/include/whisper.h"
 #include "defines.h"
 #include "org_futo_voiceinput_WhisperGGML.h"
 #include "jni_common.h"
@@ -28,7 +28,9 @@ static jlong WhisperGGML_open(JNIEnv *env, jclass clazz, jstring model_dir) {
     auto *state = new WhisperModelState();
 
     AKLOGI("Attempting to load model from file...");
-    state->context = whisper_init_from_file_with_params(model_dir_str.c_str(), { .use_gpu = false });
+    auto cparams = whisper_context_default_params();
+    cparams.use_gpu = false;
+    state->context = whisper_init_from_file_with_params(model_dir_str.c_str(), cparams);
 
     if(!state->context){
         AKLOGE("Failed to initialize whisper_context from path %s", model_dir_str.c_str());
@@ -46,7 +48,9 @@ static jlong WhisperGGML_openFromBuffer(JNIEnv *env, jclass clazz, jobject buffe
     auto *state = new WhisperModelState();
 
     AKLOGI("Attempting to load model from buffer...");
-    state->context = whisper_init_from_buffer_with_params(buffer_address, buffer_capacity, { .use_gpu = false });
+    auto cparams = whisper_context_default_params();
+    cparams.use_gpu = false;
+    state->context = whisper_init_from_buffer_with_params(buffer_address, buffer_capacity, cparams);
 
     if(!state->context){
         AKLOGE("Failed to initialize whisper_context from direct buffer");
@@ -120,7 +124,7 @@ static jstring WhisperGGML_infer(JNIEnv *env, jobject instance, jlong handle, jf
 
 
     wparams.suppress_blank = false;
-    wparams.suppress_non_speech_tokens = (suppress_non_speech_tokens == JNI_TRUE);
+    wparams.suppress_nst = (suppress_non_speech_tokens == JNI_TRUE);
     wparams.no_timestamps = num_samples < 16000 * 25;
 
     if(allowed_languages.size() == 0) {

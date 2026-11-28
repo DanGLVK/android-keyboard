@@ -501,8 +501,12 @@ int main(int argc, char ** argv) {
         wparams.n_threads = threads;
         wparams.temperature_inc = 0.0f;
         wparams.suppress_blank = false;
+#ifdef HARNESS_NEW_WHISPER
+        wparams.suppress_nst = opt.suppressSymbols;
+#else
         wparams.suppress_non_speech_tokens = opt.suppressSymbols;
         wparams.speed_up = opt.speedUp;
+#endif
         wparams.no_timestamps = wav.samples.size() < static_cast<size_t>(kSampleRate) * 25;
         wparams.no_context = opt.noContext;
 

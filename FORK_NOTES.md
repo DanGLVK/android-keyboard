@@ -73,6 +73,14 @@ merging or rebasing.
   RSS) are in `dist/voice-input-q5/`; the harness can also test Q4_K/Q5_1/Q6_K
   variants. These are optional, not defaults, because their accuracy delta
   depends on the corpus and device kernels.
+- The Whisper backend is now whisper.cpp/ggml **v1.7.6** (`native/jni/whisper/`),
+  built as a separate `libjni_whisper.so` so the transformer LM can keep the
+  older ggml. Its `ggml_*` symbols are hidden. This is 26-27% faster than the
+  previous backend on a Snapdragon 730; short-clip peak RSS is unchanged, but
+  30 s recordings need ~122 MB more because v1.7.6 defaults to full attention.
+  GPU and Hexagon are not enabled. FUTO's allow-list, partial-text callback,
+  timestamp `BEG` token, auto-detect encode reuse and repetition guard were
+  ported forward.
 
 ## Measured impact
 

@@ -27,7 +27,13 @@ results and the decision behind the app change.
   WER) and saves little.
 * Beam 2 is rejected (worse on real speech); greedy is faster but loses
   ~0.3 pp on real speech, so it is not the default.
-* Thread count made no reliable difference (1/2/4/8 within noise); no change.
+* **Whisper backend v1.7.6 (CPU)** is **26–27% faster** than the previous
+  backend at the same Q5_K/beam 3 settings. Short-clip peak RSS is unchanged
+  (281 vs 279 MB); a 30.6 s recording rises from 370 to 492 MB because v1.7.6
+  uses the full attention matrix instead of the old always-on flash path.
+* With the old backend, thread count made no reliable difference; with v1.7.6
+  the encoder scales to all 8 CPUs, and 8 threads is the fastest policy on the
+  Snapdragon 730.
 
 ## Corpora
 
@@ -83,6 +89,49 @@ speed and memory changes are large and consistent.
 TTS groups show where differences come from: q4_k loses mostly on the
 telephone-band and number/format clips; clean Piper speech and 20 dB noise are
 unchanged. Per-clip data is in `build/voice-input-harness/results/`.
+
+## Whisper backend version
+
+The app was on whisper.cpp/ggml from November 2023 with FUTO patches. The
+fork now builds **v1.7.6**'s CPU backend (`ggml-cpu`) as a separate
+`libjni_whisper.so`; the transformer LM keeps the older ggml.
+
+Measured on a Snapdragon 730 (2× Cortex-A76 + 6× Cortex-A55), Q5_K English,
+beam 3, 8 threads, `tools/voice-input-harness`:
+
+| Test | v1.5.1 | v1.7.6 | Delta |
+|---|---:|---:|---:|
+| 6 LibriSpeech clips, 28.8 s audio | 0.829 RTF | **0.612 RTF** | **−26%** |
+| One 30.6 s mixed recording | 1.876 RTF | **1.361 RTF** | **−27%** |
+| Peak RSS, short clips | 279 MB | 281 MB | +2 MB |
+| Peak RSS, 30.6 s | 370 MB | 492 MB | +122 MB |
+| Model load RSS | 200 MB | 187 MB | −13 MB |
+
+Transcripts matched; the only difference on the mixed recording was a stray
+quotation mark at a clip boundary in the old backend.
+
+The 30.6 s peak is higher because v1.7.6's default attention keeps the full
+matrix. Setting `flash_attn = true` reduces the 30 s peak to about 325 MB, but
+runtime rises to RTF 2.88 (about 2.1× the old backend), so it is not enabled.
+
+Why the new backend is faster on the same hardware:
+
+| change | effect |
+|---|---|
+| `ggml-cpu` scheduler/thread pool | encoder now scales to 8 threads; old backend slowed down above 2 |
+| Lazy KV-cache init | ~65 MB less resident at load; no zero-fill of caches |
+| v1.7.6 kernels | `nrc`/repack paths and newer quantized-matmul scheduling |
+| FUTO thread policy | 8 encoder threads, 1 decoder thread (callback must stay on the JNI thread) |
+
+The harness builds both versions:
+
+```sh
+cmake --build build/voice-input-harness/cmake -j"$(nproc)" \
+  --target voice-input-harness voice-input-harness-legacy
+```
+
+`voice-input-harness` is the current app backend; `voice-input-harness-legacy`
+is the old one.
 
 ## Multilingual results
 
@@ -145,7 +194,7 @@ multilingual file) are in `dist/voice-input-q5/README.md`.
 | beam 2 | +0.39 pp on LibriSpeech (CI excludes zero) |
 | greedy as default | +0.33 pp on LibriSpeech; fast-mode candidate only |
 | `speed_up` clause | broken in this whisper.cpp snapshot (empty output) |
-| thread count 1/2/8 | WER same; RTF within run-to-run noise |
+| thread count 1/2/8 (old backend) | WER same; RTF within run-to-run noise |
 | q5_k | dominated by q6_k (worse size/accuracy/speed trade) |
 
 ## Applied change
