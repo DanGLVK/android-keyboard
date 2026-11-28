@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "name": "Turnip driver v24.1.0 - R18 - fix for a6xx",
+  "description": "Compiled from source, includes patches.",
+  "author": "KIMCHI",
+  "packageVersion": "18",
+  "vendor": "Mesa",
+  "driverVersion": "Vulkan 1.3.280",
+  "minApi": 27,
+  "libraryName": "vulkan.ad07XX.so"
+}
+

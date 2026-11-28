@@ -1,0 +1,5 @@
+.gradle/
+build/
+app/build/
+app/src/main/cpp/prebuilt/arm64-v8a/*.a
+app/src/main/assets/turnip/*.so

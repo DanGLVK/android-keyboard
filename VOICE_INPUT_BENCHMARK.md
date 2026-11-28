@@ -197,15 +197,33 @@ Vulkan 1.1 (`android.hardware.vulkan.version=4198400`).
 | OpenCL (v1.7.6) | Device enumerates, fp16 is available, and the Q5_K kernels exist, but `whisper_init_state` segfaults after the conv buffer is created. Reproduced with Q5_K and Q8_0, Adreno kernels on/off, and OpenCL 2.0/3.0 targets. |
 | OpenCL (upstream HEAD, 2026-11) | Same segfault during model load with Q5_K, Q8_0, and a 75 MB tiny f16 model, so it is not model-size or quant-type specific. |
 
-The OpenCL failure happens before inference (model upload/scheduler setup), so
-it is a driver/backend incompatibility rather than a slow-path result. No GPU
-backend is compiled into the app; `whisper_context_params.use_gpu` stays
-`false`. The CPU v1.7.6 backend remains the shipped path.
+An Android test app (`tools/whisper-gpu-test/`) then tried the emulator
+approach: libadrenotools in the app process, hook libraries in
+`nativeLibraryDir`, a Turnip driver in app-internal storage, and a
+dynamically-dispatched ggml-vulkan build that does not preload the system
+loader. The hook now fires and Turnip loads:
+
+```
+ggml_vulkan: 0 = Turnip Adreno (TM) 618 (turnip Mesa driver)
+  | uma: 1 | fp16: 0 | warp size: 128 | shared memory: 32768 | int dot: 0
+```
+
+Both the a6xx v24.1.0 package and the generic v26 package report `fp16: 0`
+(no `VK_KHR_16bit_storage`), so ggml-vulkan still aborts with
+`Unsupported device`. The remaining blocker is the a6xx Turnip feature set,
+not the AdrenoTools wiring.
+
+The OpenCL failure likewise happens before inference (model
+upload/scheduler setup), so it is a driver/backend incompatibility rather
+than a slow-path result. No GPU backend is compiled into the keyboard app;
+`whisper_context_params.use_gpu` stays `false`. The CPU v1.7.6 backend
+remains the shipped path.
 
 Reproduction used a standalone arm64 harness linked with either
 `libggml-vulkan.a` or `libggml-opencl.a`, `use_gpu=true`, and the same Q5_K
-model. OpenCL needs the device's public `/vendor/lib64/libOpenCL.so`; Vulkan
-needs a Vulkan 1.2 driver with 16-bit storage.
+model, plus the in-app test app. OpenCL needs the device's public
+`/vendor/lib64/libOpenCL.so`; Vulkan needs a Vulkan 1.2 driver with 16-bit
+storage.
 
 ## Rejected experiments
 

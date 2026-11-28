@@ -238,8 +238,10 @@ risk of breaking native registration.
   native libraries.
 - **GPU/Hexagon.** Tried on the Adreno 618 test phone: Vulkan is blocked by
   missing 16-bit storage and OpenCL segfaults during model load (v1.7.6 and
-  current upstream, any quant type). This needs a different driver/device and
-  a harness-first comparison; CPU remains the shipped path.
+  current upstream, any quant type). The in-app AdrenoTools/Turnip test app
+  (`tools/whisper-gpu-test/`) loads Turnip successfully, but the a6xx Turnip
+  driver also reports no 16-bit storage, so ggml-vulkan refuses it. This needs
+  a device/driver with `VK_KHR_16bit_storage`; CPU remains the shipped path.
 
 ## 8. Bottom line
 
