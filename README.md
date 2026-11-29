@@ -28,6 +28,11 @@ Waydroid and a phone.
 - **Language-model harness:** [`tools/lm-harness/`](tools/lm-harness/README.md)
   runs the shipped GGUF through the app's own prompt format, so suggestions can
   be measured and compared before shipping a model.
+- **On-device finetuning works again:** the LoRA trainer is scheduled through
+  WorkManager (charging + idle, every 20 h), keeps a backup and validates the
+  trained file before swapping it in, and the typo generator now handles
+  accented letters so pt-BR examples are generated correctly. Disabled by
+  default; enable it under Predictive text.
 - **New setting — Decoding speed:** *Balanced* (beam 3 for English, beam 5
   otherwise), *Fast* (beam 3 everywhere) and *Fastest* (greedy + trimmed audio
   context; Brazilian Portuguese label: *Extra Rápido*).

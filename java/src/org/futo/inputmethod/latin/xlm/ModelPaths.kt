@@ -216,6 +216,7 @@ object ModelPaths {
     suspend fun getModelOptions(context: Context): Map<String, ModelInfoLoader> {
         ensureDefaultModelExists(context)
         ensureLanguageDefaults(context)
+        maybeScheduleBackgroundTraining(context)
         val modelDirectory = getModelDirectory(context)
         val options = context.getSetting(MODEL_OPTION_KEY)
 

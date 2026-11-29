@@ -5,7 +5,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.datastore.preferences.core.intPreferencesKey
 import kotlinx.coroutines.flow.MutableSharedFlow
 
-/*
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.pm.ServiceInfo
@@ -201,13 +200,29 @@ class TrainingWorker(val context: Context, val parameters: WorkerParameters) : C
 
         TrainingWorkerStatus.lmRequest.emit(LanguageModelFacilitatorRequest.ClearTrainingLog)
 
-        val fallback = File(
-            modelFile.absolutePath + ".bak"
-        )
+        // Never replace a working model with a file that does not load. This is a
+        // correctness gate, not a quality gate: it catches truncated or corrupt
+        // output, not a model that learned the wrong things.
+        val trainedInfo = ModelInfoLoader(outputModel, outputModel.nameWithoutExtension).loadDetails()
+        if (trainedInfo == null || trainedInfo.features.isEmpty()) {
+            outputModel.delete()
+            return TrainingStateWithModel(
+                TrainingState.FatalError, modelFile.nameWithoutExtension
+            )
+        }
 
-        // TODO: A better solution for backup/reverting, etc
-        //modelFile.copyTo(fallback, overwrite = true)
-        outputModel.copyTo(modelFile, overwrite = true)
+        val backup = File(modelFile.absolutePath + ".bak")
+        modelFile.copyTo(backup, overwrite = true)
+        try {
+            outputModel.copyTo(modelFile, overwrite = true)
+        } catch (e: Exception) {
+            // Restore the previous model if the swap fails halfway through.
+            if (backup.isFile) backup.copyTo(modelFile, overwrite = true)
+            return TrainingStateWithModel(
+                TrainingState.FatalError, modelFile.nameWithoutExtension
+            )
+        }
+        backup.delete()
 
         ModelPaths.signalReloadModels()
 
@@ -277,7 +292,26 @@ public fun scheduleTrainingWorkerBackground(context: Context) {
         // 12L, TimeUnit.HOURS
     ).addTag(WORKER_TAG).setConstraints(constraints).build()
 
-    workManager.enqueue(request)
+    // Unique work so repeated calls from the app do not stack up requests.
+    workManager.enqueueUniquePeriodicWork(
+        WORKER_TAG,
+        androidx.work.ExistingPeriodicWorkPolicy.KEEP,
+        request
+    )
+}
+
+@Volatile private var backgroundTrainingChecked = false
+
+/**
+ * Called when the model options are read. Schedules periodic training once per process
+ * if the user enabled finetuning.
+ */
+suspend fun maybeScheduleBackgroundTraining(context: Context) {
+    if (backgroundTrainingChecked) return
+    backgroundTrainingChecked = true
+    if (context.getSetting(USE_TRANSFORMER_FINETUNING)) {
+        scheduleTrainingWorkerBackground(context)
+    }
 }
 
 public fun scheduleTrainingWorkerImmediately(context: Context, model: ModelInfoLoader? = null, trainingData: String? = null) {
@@ -301,7 +335,7 @@ public fun scheduleTrainingWorkerImmediately(context: Context, model: ModelInfoL
 
     workManager.enqueue(workRequest)
 }
-*/
+
 
 val NUM_TRAINING_RUNS_KEY = intPreferencesKey("training_runs_count")
 
@@ -334,6 +368,3 @@ object TrainingWorkerStatus {
     val loss = MutableSharedFlow<Float>(replay = 4)
     val progress = MutableSharedFlow<Float>(replay = 4)
 }
-
-public fun scheduleTrainingWorkerBackground(context: Context) { }
-public fun scheduleTrainingWorkerImmediately(context: Context, model: ModelInfoLoader? = null, trainingData: String? = null) { }

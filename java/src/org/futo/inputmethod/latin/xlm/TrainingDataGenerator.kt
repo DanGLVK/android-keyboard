@@ -32,6 +32,26 @@ fun randomNormal(mean: Float, standardDeviation: Float): Float {
     return (mean + standardDeviation * randStdNormal).toFloat()
 }
 
+private val DIACRITICS = mapOf(
+    'á' to 'a', 'à' to 'a', 'â' to 'a', 'ã' to 'a', 'ä' to 'a',
+    'é' to 'e', 'è' to 'e', 'ê' to 'e', 'ë' to 'e',
+    'í' to 'i', 'ì' to 'i', 'î' to 'i', 'ï' to 'i',
+    'ó' to 'o', 'ò' to 'o', 'ô' to 'o', 'õ' to 'o', 'ö' to 'o',
+    'ú' to 'u', 'ù' to 'u', 'û' to 'u', 'ü' to 'u',
+    'ç' to 'c', 'ñ' to 'n'
+)
+
+/**
+ * Maps accented letters to their base letter, so layout lookups and typo generation
+ * work for languages such as pt-BR. Producing "cafe" from the truth "café" is also
+ * exactly the accent mistake the model should learn to undo.
+ */
+fun String.stripDiacritics(): String = buildString(length) {
+    for (c in this@stripDiacritics) append(c.baseLetter())
+}
+
+private fun Char.baseLetter(): Char = DIACRITICS[this] ?: this
+
 private interface KeyboardLayout {
     val tapSize: Vector2
 
@@ -78,6 +98,7 @@ object QWERTYKeyboardLayout : KeyboardLayout {
 
     override fun getKeyPosition(character: Char): Vector2? {
         return KEYBOARD_KEYS[character]
+            ?: KEYBOARD_KEYS[character.baseLetter()]
     }
 
     override fun getClosestKey(position: Vector2): Char {
@@ -250,7 +271,9 @@ object TrainingDataGenerator {
 
     private val permittedCharacters = "abcdefghijklmnopqrstuvwxyz'-".toHashSet()
     fun suitableToMisspell(word: String): Boolean {
-        return permittedCharacters.containsAll(word.lowercase().toList())
+        // Accented letters are allowed: they are mapped to their base key, so the
+        // generated typo drops the accent and the model learns to restore it.
+        return permittedCharacters.containsAll(word.lowercase().stripDiacritics().toList())
     }
     fun randomlyMisspellWords(text: String, proportion: Float = 0.333f, correctness: Float = 0.8f): String {
         val words = text.split(" ").toMutableList()
