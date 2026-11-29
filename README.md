@@ -17,10 +17,11 @@ Waydroid and a phone.
   ARMv8.2 dot-product kernels, `-O3`, thin LTO and `-mtune=cortex-a76`.
 - **Upgraded Whisper backend:** whisper.cpp/ggml **v1.7.6** on CPU (new
   `ggml-cpu` scheduler and quantized matmul), built as a separate
-  `libjni_whisper.so` so the transformer LM keeps its existing ggml. Short
-  dictation is ~26% faster and 30 s audio ~27% faster; peak memory is unchanged
-  for short clips and higher for long ones (table below). GPU and Hexagon are
-  **not** enabled.
+  `libjni_whisper.so` so the transformer LM keeps its existing ggml. Combined
+  with the Q5_K models and the decoding-speed setting, voice input is up to
+  **~43% faster** than the previous backend on the same phone, with a model
+  **86 MB smaller** and **85 MB less peak memory** (table below). GPU and
+  Hexagon are **not** enabled.
 - **Bundled pt-BR typing model:** a Brazilian Portuguese transformer
   (barddoo/futo-keyboard-ptbr, Q6_K, 40 MB) ships in the APK and is selected
   automatically for `pt`. Language keys are normalised to the base language, so
@@ -85,6 +86,31 @@ Waydroid (x86_64, debug), keyboard process idle footprint after voice model unlo
 |---|---|---:|---:|
 | Waydroid (x86_64, debug) | Idle native heap | ~135 MB | ~45 MB |
 | Waydroid (x86_64, debug) | Idle PSS | ~216 MB | ~153 MB |
+
+### Voice input — net effect
+
+Everything below, combined, against the backend the keyboard shipped before this
+fork, on the same phone (Snapdragon 730) with 8 threads. RTF rows compare backends
+at the same model and decoding settings; size and memory rows compare against the
+Q8_0 model the app shipped.
+
+| Measure | Before | Balanced | Fastest |
+|---|---:|---:|---:|
+| 28.8 s dictation (RTF) | 0.829 | **0.612** (−26%) | ~0.47 (−43%, est.) |
+| 30.6 s recording (RTF) | 1.876 | **1.361** (−27%) | ~1.04 (−45%, est.) |
+| Model file | 253 MB (Q8_0) | 167 MB | 167 MB |
+| Peak RSS, same decoding | reference (Q8_0) | **−85 MB** (Q5_K) | −85 MB |
+| Resident at model load | 200 MB | 187 MB | 187 MB |
+| English WER | baseline | +0.09 pp (beam 3) | ≈ unchanged |
+| Multilingual WER (FLEURS) | 11.00% | 11.28% | +1.85 pp |
+
+The Fastest column is a multiplicative estimate: the Balanced → Fastest ratio was
+measured separately (0.869 → 0.661 RTF, −24%) and applied to the backend numbers.
+The realized gain depends on which decoding speed the user selects.
+
+The one regression: 30.6 s recordings peak at 492 MB instead of 370 MB, because
+v1.7.6 keeps the full attention matrix. Its CPU flash-attention path brings that
+back to ~325 MB but runs about 2.1× slower, so it is not enabled.
 
 ### Voice input
 
