@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.PowerManager
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
+import androidx.work.Configuration
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.Data
@@ -273,10 +274,34 @@ class TrainingWorker(val context: Context, val parameters: WorkerParameters) : C
 }
 
 private val WORKER_TAG: String = "TRAINING_WORKER"
+
+/**
+ * The app removes androidx.startup's InitializationProvider (line in AndroidManifest),
+ * which also disables WorkManager's automatic initializer. Initialise it on demand
+ * instead, and never let a failure here take down the IME.
+ */
+@Volatile private var workManagerInitialized = false
+
+private fun workManagerOrNull(context: Context): WorkManager? {
+    return try {
+        WorkManager.getInstance(context)
+    } catch (e: IllegalStateException) {
+        try {
+            if (!workManagerInitialized) {
+                WorkManager.initialize(context, Configuration.Builder().build())
+                workManagerInitialized = true
+            }
+            WorkManager.getInstance(context)
+        } catch (e2: Exception) {
+            android.util.Log.w("TrainingWorker", "WorkManager unavailable: ${e2.message}")
+            null
+        }
+    }
+}
 public fun scheduleTrainingWorkerBackground(context: Context) {
     if(!context.isDirectBootUnlocked) return
+    val workManager = workManagerOrNull(context) ?: return
 
-    val workManager = WorkManager.getInstance(context)
     workManager.cancelAllWorkByTag(WORKER_TAG)
 
     val constraints = Constraints.Builder()
@@ -309,13 +334,17 @@ public fun scheduleTrainingWorkerBackground(context: Context) {
 suspend fun maybeScheduleBackgroundTraining(context: Context) {
     if (backgroundTrainingChecked) return
     backgroundTrainingChecked = true
-    if (context.getSetting(USE_TRANSFORMER_FINETUNING)) {
-        scheduleTrainingWorkerBackground(context)
+    try {
+        if (context.getSetting(USE_TRANSFORMER_FINETUNING)) {
+            scheduleTrainingWorkerBackground(context)
+        }
+    } catch (e: Exception) {
+        android.util.Log.w("TrainingWorker", "Could not schedule training: ${e.message}")
     }
 }
 
 public fun scheduleTrainingWorkerImmediately(context: Context, model: ModelInfoLoader? = null, trainingData: String? = null) {
-    val workManager = WorkManager.getInstance(context)
+    val workManager = workManagerOrNull(context) ?: return
 
     val data = Data.Builder()
 
