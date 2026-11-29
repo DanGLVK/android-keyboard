@@ -114,6 +114,41 @@ CIFG LSTM with 670 hidden units and 2.4M-6.4M parameters, which needs one small
 recurrent step per word instead of an 8-layer transformer pass per token
 (`arXiv:1811.03604`, `ACL 2023.acl-industry.60`).
 
+## Quantization
+
+`lm-quantize` uses the same in-tree llama quantizer the app's runtime uses:
+
+```sh
+./tools/lm-harness/build/lm-quantize \
+  --model en_f16.gguf --out en_q5km.gguf --ftype q5_k_m
+```
+
+Quantize from an F16/F32 file when possible; requantizing an already-quantized
+model compounds the error and requires `--allow-requantize`.
+
+English, quantized from F16, `--threads 1`:
+
+| Quant | Size | Word ppl (TTS) | Top-1 (TTS) | Top-5 (TTS) | Top-1 (Libri) |
+|---|---:|---:|---:|---:|---:|
+| Q6_K (shipped) | 30 MB | 42.1 | 14.5% | 28.5% | 9.7% |
+| Q5_K_M | 27 MB | 42.9 | 14.5% | 28.5% | 9.3% |
+| Q4_K_M | 23 MB | 42.9 | 15.0% | 26.0% | 8.3% |
+
+Q5_K_M is within noise of Q6_K on this corpus. Q4_K_M loses about 1 pp top-1 on
+LibriSpeech, which is still cheaper than the ~25% size reduction buys elsewhere.
+
+## Portuguese models
+
+Bundled model candidates, scored on 800 words of Portuguese Wikipedia:
+
+| Model | Params | Size | Word ppl | Top-1 | Top-5 | Median rank |
+|---|---:|---:|---:|---:|---:|---:|
+| `barddoo/futo-keyboard-ptbr` | ~42M | 40 MB | 26.5 | 26.2% | 47.5% | 6 |
+| `danmaxis/futo-portuguese` v8.2 | 36M | 62 MB | 71.6 | 12.8% | 33.4% | 29 |
+
+barddoo is the bundled model. As a baseline, the English model on Portuguese
+FLEURS text scores 5.0% top-1 and median rank 99.
+
 ## Caveats
 
 - Only the next-word path is covered. Typing with character embeddings

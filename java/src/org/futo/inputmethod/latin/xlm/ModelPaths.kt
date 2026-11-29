@@ -19,11 +19,23 @@ import java.io.FileOutputStream
 
 val BASE_MODEL_RESOURCE = R.raw.ml4_q6_k
 val BASE_MODEL_NAME = "ml4_q6_k"
+
+// Bundled Brazilian Portuguese model (barddoo/futo-keyboard-ptbr, Apache-2.0).
+val PT_BR_MODEL_RESOURCE = R.raw.pt_br_keyboard_q6k
+val PT_BR_MODEL_NAME = "pt_br_keyboard_q6k"
+
 val DEPRECATED_MODEL_NAME = "ml4_1_f16_meta_fixed"
+
+/**
+ * The app selects models by [java.util.Locale.getLanguage], so a model that declares
+ * "pt-BR" must be stored under "pt" to ever be picked. Models are matched on the base
+ * language; regional variants of the same language share a model.
+ */
+fun normalizeLanguage(language: String): String = language.substringBefore('-').lowercase()
 
 val MODEL_OPTION_KEY = SettingsKey(
     stringSetPreferencesKey("lmModelsByLanguage"),
-    setOf("en:$BASE_MODEL_NAME")
+    setOf("en:$BASE_MODEL_NAME", "pt:$PT_BR_MODEL_NAME")
 )
 
 @Keep
@@ -174,26 +186,43 @@ object ModelPaths {
             throw IllegalArgumentException("Model path ${value.absolutePath} does not start with filesDir path ${context.filesDir.absolutePath}")
         }
 
+        val language = normalizeLanguage(key)
         val options = context.getSetting(MODEL_OPTION_KEY).filter {
-            it.split(":", limit = 2)[0] != key
+            normalizeLanguage(it.split(":", limit = 2)[0]) != language
         }.toMutableSet()
 
-        options.add("$key:${value.nameWithoutExtension}")
+        options.add("$language:${value.nameWithoutExtension}")
 
         context.setSetting(MODEL_OPTION_KEY, options)
 
         signalReloadModels()
     }
 
+    /**
+     * Existing installs predate the bundled pt-BR model, so their saved options have no
+     * entry for Portuguese. Add it once when it is missing; never override a choice the
+     * user already made for "pt".
+     */
+    private suspend fun ensureLanguageDefaults(context: Context) {
+        val options = context.getSetting(MODEL_OPTION_KEY)
+        val hasPortuguese = options.any {
+            normalizeLanguage(it.split(":", limit = 2)[0]) == "pt"
+        }
+        if (!hasPortuguese) {
+            context.setSetting(MODEL_OPTION_KEY, options + "pt:$PT_BR_MODEL_NAME")
+        }
+    }
+
     suspend fun getModelOptions(context: Context): Map<String, ModelInfoLoader> {
         ensureDefaultModelExists(context)
+        ensureLanguageDefaults(context)
         val modelDirectory = getModelDirectory(context)
         val options = context.getSetting(MODEL_OPTION_KEY)
 
         val modelOptionsByLanguage = hashMapOf<String, ModelInfoLoader>()
         options.forEach {
             val splits = it.split(":", limit = 2)
-            val language = splits[0]
+            val language = normalizeLanguage(splits[0])
             var modelName = splits[1]
 
             if(modelName == DEPRECATED_MODEL_NAME) {
@@ -230,22 +259,35 @@ object ModelPaths {
         val oldFile = File(directory, "$DEPRECATED_MODEL_NAME.gguf")
         if(oldFile.isFile) oldFile.delete()
 
-        val tgtFile = File(directory, "$BASE_MODEL_NAME.gguf")
-        if(!tgtFile.isFile) {
-            context.resources.openRawResource(BASE_MODEL_RESOURCE).use { inputStream ->
-                FileOutputStream(tgtFile).use { outputStream ->
-                    var read = 0
-                    val bytes = ByteArray(1024)
-                    while (inputStream.read(bytes).also { read = it } != -1) {
-                        outputStream.write(bytes, 0, read)
+        val bundledModels = listOf(
+            BASE_MODEL_NAME to BASE_MODEL_RESOURCE,
+            PT_BR_MODEL_NAME to PT_BR_MODEL_RESOURCE
+        )
+
+        bundledModels.forEach { (name, resource) ->
+            val tgtFile = File(directory, "$name.gguf")
+            if(!tgtFile.isFile) {
+                context.resources.openRawResource(resource).use { inputStream ->
+                    FileOutputStream(tgtFile).use { outputStream ->
+                        var read = 0
+                        val bytes = ByteArray(1024)
+                        while (inputStream.read(bytes).also { read = it } != -1) {
+                            outputStream.write(bytes, 0, read)
+                        }
                     }
                 }
             }
         }
     }
 
+    private fun isBundledModel(file: File): Boolean {
+        return file.name == "$BASE_MODEL_NAME.gguf" || file.name == "$PT_BR_MODEL_NAME.gguf"
+    }
+
     fun shouldFileBeIncludedInExport(file: File): Boolean {
-        if(file.name == "$BASE_MODEL_NAME.gguf") {
+        if(isBundledModel(file)) {
+            // Bundled models are already on every device; only ship them if the
+            // user fine-tuned them, otherwise the export is just dead weight.
             val loader = ModelInfoLoader(file, file.nameWithoutExtension)
             val info = loader.loadDetails()
             if(info == null) return false

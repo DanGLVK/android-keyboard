@@ -57,8 +57,8 @@ set(SENTENCEPIECE_SOURCES
     "${SRC_DIR}/sentencepiece/util.cc"
     "${SRC_DIR}/sentencepiece/word_model.cc")
 
-add_executable(lm-harness
-    main.cpp
+# Shared by the evaluator and the quantizer: the exact runtime from the APK.
+add_library(lm-harness-core STATIC
     "${GGML_DIR}/LanguageModel.cpp"
     "${GGML_DIR}/ModelMeta.cpp"
     "${GGML_DIR}/context.cpp"
@@ -70,7 +70,7 @@ add_executable(lm-harness
     ${PROTOBUF_SOURCES}
     ${SENTENCEPIECE_SOURCES})
 
-target_include_directories(lm-harness PRIVATE
+target_include_directories(lm-harness-core PUBLIC
     "${SRC_DIR}"
     "${GGML_DIR}"
     "${SRC_DIR}/sentencepiece/builtin_pb"
@@ -81,22 +81,28 @@ target_include_directories(lm-harness PRIVATE
 # Match the app: -O3, no sanitizers, plain NDEBUG. The Android build adds
 # -march=armv8.2-a+dotprod for arm64; on a host the compiler's defaults apply,
 # so absolute timings are not comparable across machines, only within a run.
-target_compile_options(lm-harness PRIVATE
+target_compile_options(lm-harness-core PUBLIC
     -O3 -DNDEBUG
     -Wno-unused-function -Wno-unused-parameter -Wno-sign-compare
     -Wno-unused-variable)
 
-# Match the APK on arm64 so phone timings reflect the shipped kernels.
-if(ANDROID_ABI STREQUAL "arm64-v8a")
-    target_compile_options(lm-harness PRIVATE -march=armv8.2-a+dotprod -mtune=cortex-a76)
-endif()
-
-target_compile_definitions(lm-harness PRIVATE
+target_compile_definitions(lm-harness-core PUBLIC
     HAVE_PTHREAD
     _GNU_SOURCE)
 
+# Match the APK on arm64 so phone timings reflect the shipped kernels.
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    target_compile_options(lm-harness-core PUBLIC -march=armv8.2-a+dotprod -mtune=cortex-a76)
+endif()
+
+add_executable(lm-harness main.cpp)
+target_link_libraries(lm-harness PRIVATE lm-harness-core)
+
+add_executable(lm-quantize quantize.cpp)
+target_link_libraries(lm-quantize PRIVATE lm-harness-core)
+
 find_package(Threads REQUIRED)
-target_link_libraries(lm-harness PRIVATE Threads::Threads)
+target_link_libraries(lm-harness-core PUBLIC Threads::Threads)
 if(ANDROID)
-    target_link_libraries(lm-harness PRIVATE log)
+    target_link_libraries(lm-harness-core PUBLIC log)
 endif()

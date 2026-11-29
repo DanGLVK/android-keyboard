@@ -332,7 +332,11 @@ android {
                     'java/res',
                     translationsWithoutEngValues('translations/core'),
                     translationsWithoutEngValues('translations/core-ign'),
-                    'java/res-large'
+                    'java/res-large',
+                    // Bundled transformer LM for pt-BR. Kept in the main repo
+                    // instead of the keyboard-large-resources submodule so the
+                    // fork does not need an unpublished submodule commit.
+                    'java/res-models'
             ]
             java.srcDirs = ['common/src', 'java/src']
             manifest.srcFile 'java/AndroidManifest.xml'

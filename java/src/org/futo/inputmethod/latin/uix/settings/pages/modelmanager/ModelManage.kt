@@ -36,6 +36,7 @@ import org.futo.inputmethod.latin.xlm.MODEL_OPTION_KEY
 import org.futo.inputmethod.latin.xlm.ModelInfo
 import org.futo.inputmethod.latin.xlm.ModelInfoLoader
 import org.futo.inputmethod.latin.xlm.ModelPaths
+import org.futo.inputmethod.latin.xlm.normalizeLanguage
 import org.futo.inputmethod.updates.openURI
 import java.io.File
 
@@ -148,7 +149,7 @@ fun ManageModelScreen(model: ModelInfo = PreviewModels[0], navController: NavHos
 
         model.languages.forEach { lang ->
             val isDefaultOption = modelOptions.value.firstOrNull {
-                it.startsWith("$lang:")
+                it.startsWith("${normalizeLanguage(lang)}:")
             }?.split(":", limit = 2)?.get(1) == file.nameWithoutExtension
 
 

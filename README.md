@@ -15,11 +15,19 @@ Waydroid and a phone.
   embedding copy; swipe, emoji and clipboard caches released when idle.
 - **Faster voice input:** beam 3 for English by default; arm64 builds use
   ARMv8.2 dot-product kernels, `-O3`, thin LTO and `-mtune=cortex-a76`.
-- **Upgraded Whisper backend:** whisper.cpp/ggml **v1.7.6** on CPU, in a
-  separate `libjni_whisper.so` so the transformer LM keeps its existing ggml.
-  Short dictation is ~26% faster and 30 s audio ~27% faster; peak memory is
-  unchanged for short clips and higher for long ones (table below). GPU and
-  Hexagon are **not** enabled.
+- **Upgraded Whisper backend:** whisper.cpp/ggml **v1.7.6** on CPU (new
+  `ggml-cpu` scheduler and quantized matmul), built as a separate
+  `libjni_whisper.so` so the transformer LM keeps its existing ggml. Short
+  dictation is ~26% faster and 30 s audio ~27% faster; peak memory is unchanged
+  for short clips and higher for long ones (table below). GPU and Hexagon are
+  **not** enabled.
+- **Bundled pt-BR typing model:** a Brazilian Portuguese transformer
+  (barddoo/futo-keyboard-ptbr, Q6_K, 40 MB) ships in the APK and is selected
+  automatically for `pt`. Language keys are normalised to the base language, so
+  models that declare `pt-BR` work for `pt` locales.
+- **Language-model harness:** [`tools/lm-harness/`](tools/lm-harness/README.md)
+  runs the shipped GGUF through the app's own prompt format, so suggestions can
+  be measured and compared before shipping a model.
 - **New setting — Decoding speed:** *Balanced* (beam 3 for English, beam 5
   otherwise), *Fast* (beam 3 everywhere) and *Fastest* (greedy + trimmed audio
   context; Brazilian Portuguese label: *Extra Rápido*).
@@ -117,6 +125,45 @@ Accuracy (host harness):
 
 *RTF (real-time factor) is inference time divided by audio duration; lower is better, and below 1.0 is faster than real time. WER (word error rate) is the percentage of words that differ from the reference; lower is better. “pp” means percentage points. Peak RSS is the maximum resident memory used during inference.*
 
+### Typing suggestions (transformer LM)
+
+Next-word accuracy, measured with the shipped model through the app's own prompt
+format (`tools/lm-harness`, `--mode nwp`):
+
+| Model | Corpus | Top-1 | Top-5 | Median rank |
+|---|---|---:|---:|---:|
+| English (shipped) | TTS English, 200 words | 14.5% | 28.5% | 32 |
+| English (shipped) | LibriSpeech, 300 words | 9.7% | 23.0% | 39 |
+| pt-BR (bundled) | Wikipedia-pt, 800 words | 26.2% | 47.5% | 6 |
+| English on Portuguese | FLEURS-pt, 100 words | 5.0% | 10.0% | 99 |
+
+*Median rank is the position of the correct word among allowed tokens; the model
+is a better reranker than a standalone predictor.*
+
+Quantization, English model quantized from F16 and scored on the same corpora:
+
+| Quant | Size | Word ppl (TTS) | Top-1 (TTS) | Top-1 (LibriSpeech) |
+|---|---:|---:|---:|---:|
+| Q6_K | 30 MB | 42.1 | 14.5% | 9.7% |
+| Q5_K_M | 27 MB | 42.9 | 14.5% | 9.3% |
+| Q4_K_M | 23 MB | 42.9 | 15.0% | 8.3% |
+
+Q5_K_M is within noise of Q6_K; Q4_K_M is ~1 pp worse on LibriSpeech. Both pt-BR
+candidates were compared the same way — barddoo led danmaxis by 13 pp top-1
+(26.2% vs 12.8%), so barddoo is the bundled one.
+
+Latency on the Snapdragon 730 (Q6_K, one thread — more threads made single-token
+decode 2–3× slower):
+
+| Step | Time |
+|---|---:|
+| One decoded token | 8.9 ms |
+| Keystroke (character embedding + `<XBC>`) | 13.0 ms |
+| Word-generation step (three candidates) | 18.6 ms |
+
+A suggestion refresh while typing therefore costs roughly
+`13 ms + word tokens × 18.6 ms`.
+
 ### Benchmark data
 
 - **Waydroid**: x86_64 Android emulator, debug build; used for the idle-memory
@@ -127,6 +174,8 @@ Accuracy (host harness):
   numbers, noise and telephone-band audio.
 - **FLEURS**: Google’s public multilingual read-speech benchmark; 72 clips across
   9 languages (1,082 words).
+- **Wikipedia (pt)**: random Portuguese article extracts, 800 words sampled for
+  the typing-model comparison.
 - **Snapdragon 730**: 2× Cortex-A76 + 6× Cortex-A55; used for on-device latency
   and thread measurements.
 
@@ -146,6 +195,9 @@ cd android-keyboard
 
 The `unstable` flavor is the intended test build. `assembleUnstableRelease`
 produces the arm64 release APK.
+
+Bundled transformer models live in `java/res-large` (a submodule) and
+`java/res-models` (this fork's own resources, currently the pt-BR model).
 
 ## License
 
