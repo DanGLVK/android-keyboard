@@ -508,15 +508,8 @@ class GeneralIME(val helper: IMEHelper) : IMEInterface, WordLearner, SuggestionS
         var dictResult: SuggestedWords? = null
         var lmResult: ArrayList<SuggestedWordInfo>? = null
         if(predictionInputValues != null) {
-            // This runs asynchronously
-            val lmResultHolder = AsyncResultHolder<ArrayList<SuggestedWordInfo>?>("LMSuggest")
-            lmUpdateJob?.cancel()
-            lmUpdateJob = helper.lifecycleScope.launch(languageModelFacilitator.languageModelScope) {
-                val result = languageModelFacilitator.getLanguageModelSuggestions(predictionInputValues)
-                lmResultHolder.set(result ?: arrayListOf())
-            }
-
-            // This runs synchronously
+            // The dictionary runs first: the LM reranks its candidates instead of
+            // generating words from scratch, which is where the model is weakest.
             inputLogic.getSuggestedWords(
                 settings.current,
                 helper.keyboardSwitcher.keyboard ?: return,
@@ -524,6 +517,28 @@ class GeneralIME(val helper: IMEHelper) : IMEInterface, WordLearner, SuggestionS
                 inputStyle,
                 sequenceNumber
             ) { suggestedWords -> dictResult = suggestedWords }
+
+            val candidateWords = dictResult?.mSuggestedWordInfoList
+                ?.asSequence()
+                ?.filter {
+                    it.mWord.length > 1 &&
+                            !it.isKindOf(SuggestedWordInfo.KIND_EMOJI_SUGGESTION)
+                }
+                ?.map { it.mWord }
+                ?.distinct()
+                ?.take(32)
+                ?.toList() ?: emptyList()
+
+            // This runs asynchronously
+            val lmResultHolder = AsyncResultHolder<ArrayList<SuggestedWordInfo>?>("LMSuggest")
+            lmUpdateJob?.cancel()
+            lmUpdateJob = helper.lifecycleScope.launch(languageModelFacilitator.languageModelScope) {
+                val result = languageModelFacilitator.getLanguageModelSuggestions(
+                    predictionInputValues,
+                    candidateWords
+                )
+                lmResultHolder.set(result ?: arrayListOf())
+            }
 
             // Wait for LM to report result
             lmResult = lmResultHolder.get(null, 350L)

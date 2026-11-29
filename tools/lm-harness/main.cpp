@@ -21,6 +21,7 @@
 #include <memory>
 #include <numeric>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "ggml/LanguageModel.h"
@@ -42,10 +43,13 @@ struct Options {
     std::string textPath;
     std::string jsonPath;
     std::string mode = "nwp";
+    std::string trainTextPath;
     int window = 480;
     int threads = 1;
     int benchIters = 16;
     int limitWords = 0;
+    int contextChars = 70;
+    int contextSpaces = 16;
     int debug = 0;
     bool bench = true;
 };
@@ -80,6 +84,10 @@ bool parseArgs(int argc, char **argv, Options &opts) {
             const char *v = next("--json");
             if (v == nullptr) return false;
             opts.jsonPath = v;
+        } else if (arg == "--train-text") {
+            const char *v = next("--train-text");
+            if (v == nullptr) return false;
+            opts.trainTextPath = v;
         } else if (arg == "--mode") {
             const char *v = next("--mode");
             if (v == nullptr) return false;
@@ -96,6 +104,14 @@ bool parseArgs(int argc, char **argv, Options &opts) {
             const char *v = next("--bench-iters");
             if (v == nullptr) return false;
             opts.benchIters = std::atoi(v);
+        } else if (arg == "--context-chars") {
+            const char *v = next("--context-chars");
+            if (v == nullptr) return false;
+            opts.contextChars = std::atoi(v);
+        } else if (arg == "--context-spaces") {
+            const char *v = next("--context-spaces");
+            if (v == nullptr) return false;
+            opts.contextSpaces = std::atoi(v);
         } else if (arg == "--debug") {
             const char *v = next("--debug");
             if (v == nullptr) return false;
@@ -115,12 +131,16 @@ bool parseArgs(int argc, char **argv, Options &opts) {
             return false;
         }
     }
+    if (opts.mode == "fuse" && opts.trainTextPath.empty()) {
+        std::fprintf(stderr, "--mode fuse needs --train-text\n");
+        return false;
+    }
     if (opts.modelPath.empty() || opts.textPath.empty()) {
         usage();
         return false;
     }
-    if (opts.mode != "nwp" && opts.mode != "ppl") {
-        std::fprintf(stderr, "--mode must be nwp or ppl\n");
+    if (opts.mode != "nwp" && opts.mode != "ppl" && opts.mode != "fuse") {
+        std::fprintf(stderr, "--mode must be nwp, ppl or fuse\n");
         return false;
     }
     if (opts.window < 16 || opts.window > 511) {
@@ -188,10 +208,11 @@ std::vector<std::string> splitWords(const std::string &text) {
 
 // Mirrors LanguageModel.kt: cap at 70 chars / 16 spaces, prefer the current
 // sentence, then the last clause, then the last five words.
-std::string safeguardContext(std::string context) {
-    auto tooLong = [](const std::string &s) {
-        return s.size() > (size_t) kMaxContextChars ||
-               (int) std::count(s.begin(), s.end(), ' ') > kMaxContextSpaces;
+std::string safeguardContext(std::string context, int maxChars = kMaxContextChars,
+                             int maxSpaces = kMaxContextSpaces) {
+    auto tooLong = [maxChars, maxSpaces](const std::string &s) {
+        return s.size() > (size_t) maxChars ||
+               (int) std::count(s.begin(), s.end(), ' ') > maxSpaces;
     };
     if (tooLong(context)) {
         const size_t v = context.find_last_of(".!?");
@@ -343,7 +364,8 @@ int runNwp(LanguageModel &lm, llama_context *ctx, int nVocab,
 
     for (size_t i = 0; i + 1 < words.size(); i++) {
         // The context must include the word we are predicting from.
-        context = safeguardContext(context.empty() ? words[i] : context + " " + words[i]);
+        context = safeguardContext(context.empty() ? words[i] : context + " " + words[i],
+                                   opts.contextChars, opts.contextSpaces);
 
         const std::string &target = words[i + 1];
         // Tokens end with an inverted space, so a word is "word\xe2\x96\x81".
@@ -417,6 +439,191 @@ int runNwp(LanguageModel &lm, llama_context *ctx, int nVocab,
                          context.c_str(), target.c_str(), targetTokens.size(),
                          lm.decode({targetTokens[0]}).c_str(), debugNll, (int) d1, (int) d5,
                          preds.c_str());
+        }
+
+        evaluated++;
+        if (opts.limitWords > 0 && evaluated >= opts.limitWords) break;
+    }
+    return evaluated;
+}
+
+
+// ---------------------------------------------------------------- fusion test
+//
+// Approximates the keyboard's two suggestion sources: a word n-gram (standing in
+// for the dictionary) and the transformer. Compares "LM first" (what the app
+// does today) with dictionary-first and reciprocal-rank fusion.
+
+struct WordModel {
+    std::unordered_map<std::string, int> uni;
+    std::unordered_map<std::string, std::unordered_map<std::string, int>> bi;
+    std::unordered_map<std::string, int> prevTotal;
+    std::vector<std::pair<std::string, int>> topUni;
+    int total = 0;
+};
+
+WordModel buildWordModel(const std::string &text) {
+    WordModel model;
+    const std::vector<std::string> words = splitWords(normalize(text));
+    std::string prev;
+    for (std::string word : words) {
+        std::transform(word.begin(), word.end(), word.begin(),
+                       [](unsigned char c) { return (char) std::tolower(c); });
+        model.uni[word]++;
+        model.total++;
+        if (!prev.empty()) {
+            model.bi[prev][word]++;
+            model.prevTotal[prev]++;
+        }
+        prev = word;
+    }
+    model.topUni.assign(model.uni.begin(), model.uni.end());
+    std::sort(model.topUni.begin(), model.topUni.end(),
+              [](const auto &a, const auto &b) { return a.second > b.second; });
+    return model;
+}
+
+double uniLogProb(const WordModel &model, const std::string &word, double vocab) {
+    auto it = model.uni.find(word);
+    const double count = it == model.uni.end() ? 0.0 : (double) it->second;
+    return std::log((count + 0.1) / ((double) model.total + 0.1 * vocab));
+}
+
+double bigramLogProb(const WordModel &model, const std::string &prev, const std::string &word,
+                     double vocab) {
+    const double backoff = uniLogProb(model, word, vocab);
+    auto p = model.prevTotal.find(prev);
+    if (p == model.prevTotal.end()) return backoff;
+    double count = 0.0;
+    auto it = model.bi.find(prev);
+    if (it != model.bi.end()) {
+        auto w = it->second.find(word);
+        if (w != it->second.end()) count = (double) w->second;
+    }
+    const double pBi = (count + 0.4) / ((double) p->second + 0.4 * vocab);
+    return std::log(0.7 * pBi + 0.3 * std::exp(backoff));
+}
+
+struct FuseMetrics {
+    int words = 0;
+    int covered = 0;
+    int top1[4] = {0, 0, 0, 0};
+    int top5[4] = {0, 0, 0, 0};
+};
+
+// schemes: 0 = LM only, 1 = dictionary only, 2 = RRF w=0.5, 3 = RRF w=1.0
+int runFuse(LanguageModel &lm, llama_context *ctx, int nVocab,
+            const std::vector<uint8_t> &allowed, const std::vector<std::string> &words,
+            const WordModel &model, const Options &opts, FuseMetrics &metrics) {
+    const double vocab = (double) std::max<size_t>(1, model.uni.size());
+    std::string context;
+    int evaluated = 0;
+
+    for (size_t i = 0; i + 1 < words.size(); i++) {
+        context = safeguardContext(context.empty() ? words[i] : context + " " + words[i],
+                                   opts.contextChars, opts.contextSpaces);
+
+        std::string target = words[i + 1];
+        std::transform(target.begin(), target.end(), target.begin(),
+                       [](unsigned char c) { return (char) std::tolower(c); });
+        const std::vector<int> targetTokens = lm.tokenize(target + " ");
+        if (targetTokens.size() != 1) continue;
+        if (targetTokens[0] < 0 || targetTokens[0] >= nVocab || !allowed[targetTokens[0]]) continue;
+
+        std::vector<int> tokens;
+        tokens.push_back(kBosToken);
+        if (!context.empty()) {
+            const std::vector<int> promptTokens = lm.tokenize(context + " ");
+            tokens.insert(tokens.end(), promptTokens.begin(), promptTokens.end());
+        }
+        const int promptLen = (int) tokens.size();
+        tokens.insert(tokens.end(), targetTokens.begin(), targetTokens.end());
+        if ((int) tokens.size() > opts.window) {
+            context.clear();
+            continue;
+        }
+        if (!decodeAll(ctx, tokens, 0)) return -1;
+        const float *row = llama_get_logits(ctx) + (size_t) (promptLen - 1) * nVocab;
+
+        // Candidate list: bigram and unigram leaders for this context.
+        std::vector<std::string> candidates;
+        auto addCandidate = [&](const std::string &w) {
+            if (w.empty()) return;
+            if (std::find(candidates.begin(), candidates.end(), w) != candidates.end()) return;
+            const std::vector<int> t = lm.tokenize(w + " ");
+            if (t.size() != 1 || t[0] < 0 || t[0] >= nVocab || !allowed[t[0]]) return;
+            candidates.push_back(w);
+        };
+
+        std::string prev = words[i];
+        std::transform(prev.begin(), prev.end(), prev.begin(),
+                       [](unsigned char c) { return (char) std::tolower(c); });
+        auto bi = model.bi.find(prev);
+        if (bi != model.bi.end()) {
+            std::vector<std::pair<std::string, int>> sorted(bi->second.begin(), bi->second.end());
+            std::sort(sorted.begin(), sorted.end(),
+                      [](const auto &a, const auto &b) { return a.second > b.second; });
+            for (size_t k = 0; k < sorted.size() && k < 20; k++) addCandidate(sorted[k].first);
+        }
+        for (size_t k = 0; k < model.topUni.size() && k < 20; k++) {
+            addCandidate(model.topUni[k].first);
+        }
+
+        const auto targetIt = std::find(candidates.begin(), candidates.end(), target);
+        if (targetIt == candidates.end()) continue;  // not in the list: exclude
+        metrics.covered++;
+        metrics.words++;
+
+        const size_t n = candidates.size();
+        std::vector<double> lmScore(n, 0.0), dictScore(n, 0.0);
+        double lmMax = -INFINITY;
+        for (size_t c = 0; c < n; c++) {
+            const std::vector<int> t = lm.tokenize(candidates[c] + " ");
+            lmScore[c] = row[t[0]];
+            lmMax = std::max(lmMax, lmScore[c]);
+            dictScore[c] = bigramLogProb(model, prev, candidates[c], vocab);
+        }
+
+        std::vector<int> lmOrder(n), dictOrder(n);
+        std::iota(lmOrder.begin(), lmOrder.end(), 0);
+        std::iota(dictOrder.begin(), dictOrder.end(), 0);
+        std::sort(lmOrder.begin(), lmOrder.end(),
+                  [&](int a, int b) { return lmScore[a] > lmScore[b]; });
+        std::sort(dictOrder.begin(), dictOrder.end(),
+                  [&](int a, int b) { return dictScore[a] > dictScore[b]; });
+
+        std::vector<int> rankLm(n), rankDict(n);
+        for (size_t r = 0; r < n; r++) {
+            rankLm[lmOrder[r]] = (int) r;
+            rankDict[dictOrder[r]] = (int) r;
+        }
+
+        const int targetIdx = (int) (targetIt - candidates.begin());
+        const double weights[2] = {0.5, 1.0};
+        for (int scheme = 0; scheme < 4; scheme++) {
+            std::vector<int> order(n);
+            std::iota(order.begin(), order.end(), 0);
+            if (scheme == 0) {
+                order = lmOrder;
+            } else if (scheme == 1) {
+                order = dictOrder;
+            } else {
+                const double w = weights[scheme - 2];
+                std::sort(order.begin(), order.end(), [&](int a, int b) {
+                    const double sa = 1.0 / (10.0 + rankLm[a]) + w / (10.0 + rankDict[a]);
+                    const double sb = 1.0 / (10.0 + rankLm[b]) + w / (10.0 + rankDict[b]);
+                    return sa > sb;
+                });
+            }
+            int rank = 0;
+            for (size_t r = 0; r < n; r++) {
+                if (order[r] == targetIdx) {
+                    rank = (int) r;
+                    break;
+                }
+            }
+            if (rank == 0) metrics.top1[scheme]++;
+            if (rank < 5) metrics.top5[scheme]++;
         }
 
         evaluated++;
@@ -647,10 +854,23 @@ int main(int argc, char **argv) {
     TokenMetrics tokenMetrics;
     double evalSeconds = 0.0;
     int units = 0;
-    const std::string label =
-            opts.mode == "nwp" ? "next-word (production prompt)" : "token perplexity";
+    const std::string label = opts.mode == "nwp" ? "next-word (production prompt)"
+            : opts.mode == "fuse" ? "fusion comparison" : "token perplexity";
 
-    if (opts.mode == "nwp") {
+    FuseMetrics fuseMetrics;
+    if (opts.mode == "fuse") {
+        const std::string trainText = readFile(opts.trainTextPath);
+        if (trainText.empty()) return 1;
+        const WordModel wordModel = buildWordModel(trainText);
+        std::fprintf(stderr, "ngram model: %zu words, %zu types\n", (size_t) wordModel.total,
+                     wordModel.uni.size());
+        const std::vector<std::string> words = splitWords(text);
+        units = runFuse(*lm, evalCtx, nVocab, allowed, words, wordModel, opts, fuseMetrics);
+        if (units < 0) {
+            std::fprintf(stderr, "evaluation decode failed\n");
+            return 1;
+        }
+    } else if (opts.mode == "nwp") {
         const std::vector<std::string> words = splitWords(text);
         units = runNwp(*lm, evalCtx, nVocab, allowedFirst, words, opts, wordMetrics);
         if (units < 0) {
@@ -679,6 +899,20 @@ int main(int argc, char **argv) {
     double wordTop1 = 0.0;
     double wordTop5 = 0.0;
     double tokenPpl = 0.0;
+    if (opts.mode == "fuse") {
+        const char *names[4] = {"LM first", "ngram first", "RRF w=0.5", "RRF w=1.0"};
+        std::printf("model            %s\n", lm->adapter->metadata.name.c_str());
+        std::printf("corpus           %s\n", opts.textPath.c_str());
+        std::printf("mode             fusion comparison (target in candidates: %d/%d words)\n",
+                    fuseMetrics.covered, fuseMetrics.words);
+        for (int scheme = 0; scheme < 4; scheme++) {
+            std::printf("%-16s top-1 %5.1f%%   top-5 %5.1f%%\n", names[scheme],
+                        fuseMetrics.words > 0
+                                ? 100.0 * fuseMetrics.top1[scheme] / fuseMetrics.words : 0.0,
+                        fuseMetrics.words > 0
+                                ? 100.0 * fuseMetrics.top5[scheme] / fuseMetrics.words : 0.0);
+        }
+    }
     if (opts.mode == "nwp") {
         wordPpl = wordMetrics.nllTokens > 0
                 ? std::exp(wordMetrics.nllSum / wordMetrics.nllTokens) : 0.0;
@@ -705,6 +939,10 @@ int main(int argc, char **argv) {
     std::printf("corpus           %s\n", opts.textPath.c_str());
     std::printf("mode             %s\n", label.c_str());
     std::printf("threads          %d\n", opts.threads);
+    if (opts.mode == "nwp") {
+        std::printf("context limit    %d chars / %d spaces\n", opts.contextChars,
+                    opts.contextSpaces);
+    }
     if (opts.mode == "nwp") {
         std::printf("words            %d (%d tokens scored, %d skipped)\n",
                     wordMetrics.words, wordMetrics.nllTokens, wordMetrics.skipped);

@@ -169,7 +169,10 @@ public class LanguageModelFacilitator(
     }
 
     private var skipLanguage: String? = null
-    private suspend fun runLanguageModel(values: PredictionInputValues): ArrayList<SuggestedWordInfo>? {
+    private suspend fun runLanguageModel(
+        values: PredictionInputValues,
+        candidateWords: List<String>
+    ): ArrayList<SuggestedWordInfo>? {
         if(transformerDisabled) return null
 
         val locale = dictionaryFacilitator.primaryLocale ?: return null
@@ -208,7 +211,8 @@ public class LanguageModelFacilitator(
                 userDictionary.getWords(listOf(locale))
                     .sortedByDescending { it.frequency }
                     .map { it.word },
-                arrayOf()
+                arrayOf(),
+                candidateWords
             )
         }catch (e: ModelLoadingException) {
             withContext(Dispatchers.Main) {
@@ -224,7 +228,10 @@ public class LanguageModelFacilitator(
         }
     }
 
-    suspend fun getLanguageModelSuggestions(values: PredictionInputValues): ArrayList<SuggestedWordInfo>? {
+    suspend fun getLanguageModelSuggestions(
+        values: PredictionInputValues,
+        candidateWords: List<String> = emptyList()
+    ): ArrayList<SuggestedWordInfo>? {
         if(values.composedData.mTypedWord.length > BinaryDictionary.DICTIONARY_MAX_WORD_LENGTH-1)
             return null
 
@@ -232,7 +239,7 @@ public class LanguageModelFacilitator(
         if(values.composedData.mTypedWord.isEmpty() && values.ngramContext.fullContext.isBlank())
             return null
 
-        val lmSuggestions = runLanguageModel(values)
+        val lmSuggestions = runLanguageModel(values, candidateWords)
         return lmSuggestions
     }
 
